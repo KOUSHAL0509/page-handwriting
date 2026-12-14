@@ -65,7 +65,7 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
 
 
 class ReusableTCPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
-    allow_reuse_address = True
+    allow_reuse_address = os.name != "nt"
     daemon_threads = True
 
 
@@ -107,12 +107,12 @@ def serve(
 
     with ReusableTCPServer((host, port), handler) as httpd:
         url = f"http://{host}:{port}/"
-        print(f"PageHand server running at {url}")
+        print(f"PageHand server running at {url}", flush=True)
 
         target_ping_url = _resolve_ping_url(ping_url)
         safe_interval = max(10, int(ping_interval))
         if target_ping_url:
-            print(f"Keep-alive self-ping enabled: {target_ping_url} every {safe_interval}s")
+            print(f"Keep-alive self-ping enabled: {target_ping_url} every {safe_interval}s", flush=True)
             ping_thread = threading.Thread(
                 target=_self_ping_loop,
                 args=(target_ping_url, safe_interval, stop_event),
@@ -121,7 +121,7 @@ def serve(
             )
             ping_thread.start()
 
-        print("Press Ctrl+C to stop.")
+        print("Press Ctrl+C to stop.", flush=True)
         if open_browser:
             webbrowser.open(url)
         try:

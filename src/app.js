@@ -10,6 +10,7 @@ import {
   downloadCanvasAsPng,
 } from './pdf-exporter.js';
 import { loadImageFile } from './image-sketch.js';
+import { importDocumentFile, isSupportedDocumentFile } from './file-importer.js';
 
 const DIAGRAM_TEMPLATES = {
   ipo: `/Input/ -> <set of rules to obtain the expected output from the given input> -> /Output/`,
@@ -102,6 +103,12 @@ const dom = {
   closeSidebarBtn: document.getElementById('close-sidebar-btn'),
   mobileStyleBtn: document.getElementById('mobile-style-btn'),
   newChatBtn: document.getElementById('new-chat-btn'),
+  filesDropzone: document.getElementById('files-dropzone'),
+  docFileInput: document.getElementById('doc-file-input'),
+  browseFilesBtn: document.getElementById('browse-files-btn'),
+  filesStatus: document.getElementById('files-status'),
+  filesList: document.getElementById('files-list'),
+  generateAllFilesBtn: document.getElementById('generate-all-files-btn'),
   presetList: document.getElementById('preset-list'),
   paperList: document.getElementById('paper-list'),
   inkList: document.getElementById('ink-list'),
@@ -120,6 +127,7 @@ const dom = {
   textStats: document.getElementById('text-stats'),
   attachmentStrip: document.getElementById('attachment-strip'),
   pictureFileInput: document.getElementById('picture-file-input'),
+  addFileBtn: document.getElementById('add-file-btn'),
   addPictureBtn: document.getElementById('add-picture-btn'),
   panelUploadPictureBtn: document.getElementById('panel-upload-picture-btn'),
   openDiagramBtn: document.getElementById('open-diagram-btn'),
@@ -147,6 +155,142 @@ let lightboxState = {
 
 const imageRegistry = new Map();
 let imageCounter = 0;
+const importedFiles = [];
+let fileCounter = 0;
+
+function setFilesStatus(message, isError = false) {
+  if (!message) {
+    dom.filesStatus.hidden = true;
+    dom.filesStatus.textContent = '';
+    dom.filesStatus.classList.remove('error');
+    return;
+  }
+  dom.filesStatus.hidden = false;
+  dom.filesStatus.textContent = message;
+  dom.filesStatus.classList.toggle('error', isError);
+}
+
+function renderFilesList() {
+  dom.filesList.innerHTML = '';
+  if (importedFiles.length === 0) {
+    dom.filesList.hidden = true;
+    dom.generateAllFilesBtn.hidden = true;
+    return;
+  }
+
+  dom.filesList.hidden = false;
+  dom.generateAllFilesBtn.hidden = importedFiles.length < 2;
+  dom.generateAllFilesBtn.textContent = `Generate All (${importedFiles.length} Files)`;
+
+  for (const item of importedFiles) {
+    const card = document.createElement('div');
+    card.className = 'file-item';
+
+    const top = document.createElement('div');
+    top.className = 'file-item-top';
+
+    const titleWrap = document.createElement('div');
+    titleWrap.className = 'file-item-title-wrap';
+    const badge = document.createElement('span');
+    badge.className = 'file-ext-badge';
+    badge.textContent = item.ext;
+    titleWrap.appendChild(badge);
+
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'file-item-name';
+    nameSpan.textContent = item.name;
+    nameSpan.title = item.name;
+    titleWrap.appendChild(nameSpan);
+
+    const rmBtn = document.createElement('button');
+    rmBtn.type = 'button';
+    rmBtn.className = 'attachment-remove-btn';
+    rmBtn.setAttribute('aria-label', `Remove ${item.name}`);
+    rmBtn.textContent = '×';
+    rmBtn.addEventListener('click', () => {
+      const idx = importedFiles.findIndex((f) => f.id === item.id);
+      if (idx >= 0) importedFiles.splice(idx, 1);
+      renderFilesList();
+      if (importedFiles.length === 0) setFilesStatus('');
+    });
+
+    top.append(titleWrap, rmBtn);
+
+    const meta = document.createElement('div');
+    meta.className = 'file-item-meta';
+    meta.textContent = `${item.wordCount} words · ~${item.approxPages} page${item.approxPages === 1 ? '' : 's'}`;
+
+    const actions = document.createElement('div');
+    actions.className = 'file-item-actions';
+
+    const genBtn = document.createElement('button');
+    genBtn.type = 'button';
+    genBtn.className = 'file-mini-btn primary';
+    genBtn.textContent = 'Generate';
+    genBtn.addEventListener('click', async () => {
+      setSidebarOpen(false);
+      await handleGenerate(item.text);
+    });
+
+    const loadBtn = document.createElement('button');
+    loadBtn.type = 'button';
+    loadBtn.className = 'file-mini-btn';
+    loadBtn.textContent = 'Load in Chat';
+    loadBtn.addEventListener('click', () => {
+      dom.textInput.value = item.text;
+      autoResizeTextarea();
+      updateInputStats();
+      renderAttachmentStrip();
+      setSidebarOpen(false);
+      dom.textInput.focus();
+    });
+
+    actions.append(genBtn, loadBtn);
+    card.append(top, meta, actions);
+    dom.filesList.appendChild(card);
+  }
+}
+
+async function handleUploadedFiles(fileList, { insertIntoComposer = false } = {}) {
+  const all = Array.from(fileList || []);
+  if (!all.length) return;
+
+  const images = all.filter((f) => f.type && f.type.startsWith('image/'));
+  const docs = all.filter((f) => !(f.type && f.type.startsWith('image/')));
+
+  if (images.length > 0) {
+    await attachPictureFiles(images);
+  }
+
+  for (const file of docs) {
+    if (!isSupportedDocumentFile(file)) {
+      setFilesStatus(
+        `Unsupported file "${file.name}". Use .txt, .md, .docx, .pdf, .csv, or code files.`,
+        true
+      );
+      continue;
+    }
+
+    setFilesStatus(`Reading "${file.name}"...`, false);
+    try {
+      const parsed = await importDocumentFile(file);
+      const entry = {
+        id: `doc_${++fileCounter}`,
+        ...parsed,
+      };
+      importedFiles.unshift(entry);
+      renderFilesList();
+      setFilesStatus(`Loaded "${parsed.name}" (${parsed.wordCount} words).`, false);
+
+      if (insertIntoComposer) {
+        insertBlockAtCursor(dom.textInput, parsed.text);
+        dom.textInput.focus();
+      }
+    } catch (err) {
+      setFilesStatus(err?.message || `Failed to read "${file.name}".`, true);
+    }
+  }
+}
 
 function extractReferencedImageIds(text) {
   const ids = [];
@@ -753,11 +897,61 @@ function init() {
   dom.chatForm.addEventListener('drop', (e) => {
     dom.chatForm.classList.remove('drag-over');
     if (e.dataTransfer?.files?.length) {
-      const hasImages = Array.from(e.dataTransfer.files).some((f) => f.type.startsWith('image/'));
-      if (hasImages) {
-        e.preventDefault();
-        attachPictureFiles(e.dataTransfer.files);
-      }
+      e.preventDefault();
+      handleUploadedFiles(e.dataTransfer.files, { insertIntoComposer: true });
+    }
+  });
+
+  // Files Section (Sidebar dropzone + file list + + File composer button)
+  let fileDropOpensComposer = false;
+  dom.addFileBtn.addEventListener('click', () => {
+    fileDropOpensComposer = true;
+    dom.docFileInput.click();
+  });
+  dom.browseFilesBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    fileDropOpensComposer = false;
+    dom.docFileInput.click();
+  });
+  dom.filesDropzone.addEventListener('click', () => {
+    fileDropOpensComposer = false;
+    dom.docFileInput.click();
+  });
+  dom.filesDropzone.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      fileDropOpensComposer = false;
+      dom.docFileInput.click();
+    }
+  });
+  dom.filesDropzone.addEventListener('dragover', (e) => {
+    if (e.dataTransfer?.types?.includes('Files')) {
+      e.preventDefault();
+      dom.filesDropzone.classList.add('drag-over');
+    }
+  });
+  dom.filesDropzone.addEventListener('dragleave', () => {
+    dom.filesDropzone.classList.remove('drag-over');
+  });
+  dom.filesDropzone.addEventListener('drop', (e) => {
+    dom.filesDropzone.classList.remove('drag-over');
+    if (e.dataTransfer?.files?.length) {
+      e.preventDefault();
+      handleUploadedFiles(e.dataTransfer.files, { insertIntoComposer: false });
+    }
+  });
+  dom.docFileInput.addEventListener('change', (e) => {
+    if (e.target.files?.length) {
+      handleUploadedFiles(e.target.files, { insertIntoComposer: fileDropOpensComposer });
+      e.target.value = '';
+    }
+  });
+  dom.generateAllFilesBtn.addEventListener('click', async () => {
+    if (state.isGenerating || importedFiles.length === 0) return;
+    setSidebarOpen(false);
+    const snapshot = [...importedFiles].reverse();
+    for (const item of snapshot) {
+      await handleGenerate(item.text);
     }
   });
 
