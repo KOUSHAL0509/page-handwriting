@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PageHand — Average Student Handwriting Generator</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Mobile Sidebar Backdrop -->
+    <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
+
+    <!-- Left Customization Sidebar -->
+    <aside id="sidebar" class="sidebar" aria-label="Handwriting and Paper Controls">
+      <div class="sidebar-header">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 20h9" />
+              <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+            </svg>
+          </div>
+          <div>
+            <h1 class="brand-title">PageHand</h1>
+            <p class="brand-sub">Human Handwriting Studio</p>
+          </div>
+        </div>
+        <button id="close-sidebar-btn" class="icon-btn mobile-only" type="button" aria-label="Close settings">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M18 6 6 18M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="sidebar-actions">
+        <button id="new-chat-btn" class="new-chat-btn" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+          New Page Session
+        </button>
+      </div>
+
+      <div class="sidebar-scroll">
+        <!-- Handwriting Preset -->
+        <section class="control-group">
+          <h2 class="control-label">Handwriting Style</h2>
+          <div id="preset-list" class="preset-grid"></div>
+        </section>
+
+        <!-- Paper Style -->
+        <section class="control-group">
+          <h2 class="control-label">Paper Sheet</h2>
+          <div id="paper-list" class="chip-grid"></div>
+        </section>
+
+        <!-- Pen Ink -->
+        <section class="control-group">
+          <h2 class="control-label">Pen &amp; Ink</h2>
+          <div id="ink-list" class="ink-grid"></div>
+        </section>
+
+        <!-- Natural Imperfection Slider -->
+        <section class="control-group">
+          <div class="slider-header">
+            <h2 class="control-label">Human Imperfection</h2>
+            <span id="messiness-value" class="slider-badge">Average</span>
+          </div>
+          <input
+            id="messiness-slider"
+            class="range-input"
+            type="range"
+            min="0"
+            max="100"
+            value="50"
+          />
+          <div class="slider-ticks">
+            <span>Neat</span>
+            <span>Average</span>
+            <span>Hurried</span>
+          </div>
+        </section>
+
+        <!-- Extra Realism Toggles -->
+        <section class="control-group">
+          <h2 class="control-label">Realism Details</h2>
+
+          <label class="toggle-row">
+            <div>
+              <span class="toggle-title">Occasional Strike-outs</span>
+              <span class="toggle-desc">Natural crossed-out typo fixes</span>
+            </div>
+            <input id="strikeouts-toggle" type="checkbox" class="toggle-input" />
+            <span class="toggle-switch"></span>
+          </label>
+
+          <label class="toggle-row">
+            <div>
+              <span class="toggle-title">Desk Photo Lighting</span>
+              <span class="toggle-desc">Soft warm shadow &amp; corner depth</span>
+            </div>
+            <input id="scan-mode-toggle" type="checkbox" class="toggle-input" />
+            <span class="toggle-switch"></span>
+          </label>
+
+          <label class="toggle-row">
+            <div>
+              <span class="toggle-title">Date Header Line</span>
+              <span class="toggle-desc">Faint “Date: ___” at top right</span>
+            </div>
+            <input id="header-marks-toggle" type="checkbox" class="toggle-input" />
+            <span class="toggle-switch"></span>
+          </label>
+
+          <label class="toggle-row">
+            <div>
+              <span class="toggle-title">Page Numbers</span>
+              <span class="toggle-desc">Handwritten page # on multi-page sets</span>
+            </div>
+            <input id="page-numbers-toggle" type="checkbox" class="toggle-input" checked />
+            <span class="toggle-switch"></span>
+          </label>
+        </section>
+      </div>
+    </aside>
+
+    <!-- Main Chat Workspace -->
+    <main class="workspace">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="open-sidebar-btn" class="icon-btn mobile-only" type="button" aria-label="Open style controls">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M4 6h16M4 12h16M4 18h10" />
+            </svg>
+          </button>
+          <span class="topbar-title">Handwriting Chat</span>
+          <span id="active-config-pill" class="config-pill">Average Student · College Ruled · Blue Ballpoint</span>
+        </div>
+        <div class="topbar-right">
+          <button id="mobile-style-btn" class="secondary-btn mobile-only" type="button">Styles</button>
+        </div>
+      </header>
+
+      <!-- Scrollable Conversation Feed -->
+      <div id="chat-feed" class="chat-feed">
+        <div id="welcome-view" class="welcome-view">
+          <div class="welcome-badge">Realistic Student Notebook Engine</div>
+          <h2 class="welcome-heading">Paste your text. Generate real human handwriting.</h2>
+          <p class="welcome-copy">
+            Every letter gets natural wrist-arc baseline drift, unique glyph curvature,
+            organic spacing, and authentic ballpoint ink texture across lined or plain pages.
+          </p>
+
+          <div class="sample-grid">
+            <button class="sample-card" type="button" data-sample="biology">
+              <span class="sample-tag">Ruled Notes</span>
+              <span class="sample-title">Biology Cell Respiration</span>
+              <span class="sample-preview"># Cellular Respiration&#10;Cellular respiration converts glucose into ATP...</span>
+            </button>
+            <button class="sample-card" type="button" data-sample="exam">
+              <span class="sample-tag">Q&amp;A Assignment</span>
+              <span class="sample-title">History Short Answers</span>
+              <span class="sample-preview">Q1. Explain the main causes of the Industrial Revolution...</span>
+            </button>
+            <button class="sample-card" type="button" data-sample="essay">
+              <span class="sample-tag">Multi-Paragraph</span>
+              <span class="sample-title">Reflective Essay Draft</span>
+              <span class="sample-preview">Good habits rarely feel dramatic while we are building them...</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom Chat Input Composer -->
+      <div class="composer-dock">
+        <form id="chat-form" class="composer-box">
+          <textarea
+            id="text-input"
+            class="composer-textarea"
+            rows="3"
+            placeholder="Paste or type your text here (supports # headings, - bullet points, Q1. numbers)..."
+            aria-label="Text to convert into handwriting"
+          ></textarea>
+          <div class="composer-footer">
+            <div class="composer-meta">
+              <span id="text-stats">0 words · ~1 page</span>
+              <span class="shortcut-hint">Enter to generate · Shift+Enter for new line</span>
+            </div>
+            <div class="composer-buttons">
+              <button id="clear-input-btn" class="ghost-btn" type="button" hidden>Clear</button>
+              <button id="generate-btn" class="generate-btn" type="submit">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 20h9" />
+                  <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+                </svg>
+                <span>Generate</span>
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </main>
+  </div>
+
+  <!-- Full-Resolution Page Lightbox Modal -->
+  <div id="lightbox" class="lightbox" hidden role="dialog" aria-modal="true" aria-label="Page preview">
+    <div class="lightbox-toolbar">
+      <div class="lightbox-info">
+        <span id="lightbox-page-label">Page 1 of 1</span>
+      </div>
+      <div class="lightbox-actions">
+        <button id="lightbox-prev" class="lightbox-btn" type="button" aria-label="Previous page">Prev</button>
+        <button id="lightbox-next" class="lightbox-btn" type="button" aria-label="Next page">Next</button>
+        <button id="lightbox-download-png" class="lightbox-btn primary" type="button">Download PNG</button>
+        <button id="lightbox-close" class="lightbox-btn" type="button" aria-label="Close preview">Close</button>
+      </div>
+    </div>
+    <div class="lightbox-stage">
+      <img id="lightbox-img" class="lightbox-img" alt="Handwritten page preview" />
+    </div>
+  </div>
+
+  <script type="module" src="src/app.js"></script>
+</body>
+</html>

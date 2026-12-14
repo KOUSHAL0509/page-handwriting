@@ -1,0 +1,24 @@
+# PageHand — Text to Average Student Handwriting
+
+A zero-setup local web studio that turns pasted text into realistic **average student handwritten pages** (with organic baseline drift, wrist-pivot arcs, per-glyph micro-deformation, ballpoint ink grain, optional strike-outs, ruled/A4/exam/grid sheets, multi-page pagination, and instant PNG & PDF export).
+
+## Quick Start
+
+Requires Python 3 (no Node.js or external pip packages needed):
+
+```powershell
+python server.py --open
+```
+
+Or double-click `start.bat` on Windows to start the local server and open `http://127.0.0.1:8080/`.
+
+## Features
+
+- **Chat-Style Generator**: Paste paragraphs, `# headings`, `- bullet lists`, or `Q1.` questions into the bottom composer and click **Generate**.
+- **Average Student Handwriting Engine**:
+  - Smooth wrist-pivot arc and 1D noise baseline drift across each line
+  - Baseline-anchored per-glyph deformation so repeated letters (`e`, `a`, `t`, `s`) never look identical
+  - Context-aware bigram pacing, right-margin squeeze fitting, and natural ballpoint ink variation
+  - Optional crossed-out typo fixes and warm desk-photo lighting
+- **Paper & Ink Presets**: College Ruled, Wide Ruled, Exam Sheet, Plain A4, and Graph/Grid with Blue Ballpoint, Black Gel, Dark Navy Gel, and HB Pencil.
+- **Export**: Download individual pages as high-resolution PNGs or export all pages together as an A4 multi-page PDF.
