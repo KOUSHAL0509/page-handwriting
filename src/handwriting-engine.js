@@ -6,6 +6,11 @@ import {
   renderPaperBackground,
   applyPaperAndInkRealism,
 } from './paper-renderer.js';
+import {
+  parseDiagramSpec,
+  layoutDiagramBlock,
+  renderDiagramBlock,
+} from './sketch-renderer.js';
 
 export const HANDWRITING_PRESETS = {
   'student-notebook': {
@@ -258,6 +263,35 @@ function parseInputLines(rawText) {
     if (!trimmed) {
       blocks.push({ type: 'blank' });
       continue;
+    }
+
+    // Fenced [diagram]...[/diagram] or ```diagram ... ``` blocks
+    if (/^\[diagram\]$/i.test(trimmed) || /^```diagram$/i.test(trimmed)) {
+      const closePattern = /^\[diagram\]$/i.test(trimmed) ? /^\[\/diagram\]$/i : /^```$/;
+      const diagLines = [];
+      let j = i + 1;
+      while (j < lines.length && !closePattern.test(lines[j].trim())) {
+        diagLines.push(lines[j]);
+        j++;
+      }
+      i = j;
+      const spec = parseDiagramSpec(diagLines);
+      if (spec) {
+        blocks.push({ type: 'diagram', spec });
+      }
+      continue;
+    }
+
+    // Inline shorthand arrow diagram e.g. "/Input/ -> <Rules> -> /Output/" or "(Start) -> [Step] -> (End)"
+    if (
+      /\s*(?:-->|->|=>|→)\s*/.test(trimmed) &&
+      /^(\/[^/]+\/|\[[^\]]+\]|<[^>]+>|\{[^}]+\}|\([^)]+\))/.test(trimmed)
+    ) {
+      const spec = parseDiagramSpec([trimmed]);
+      if (spec) {
+        blocks.push({ type: 'diagram', spec });
+        continue;
+      }
     }
 
     // Markdown headings
@@ -659,6 +693,40 @@ export async function generateHandwrittenPages(text, config = {}, onProgress = n
       continue;
     }
 
+    if (block.type === 'diagram') {
+      const diagLayout = layoutDiagramBlock(
+        block.spec,
+        paper.leftMargin,
+        PAGE_WIDTH - paper.rightMargin,
+        preset,
+        messiness,
+        measureCtx,
+        measureTokenTokens
+      );
+      let startY = cursorY - 20;
+      if (currentLines.length > 0 && startY + diagLayout.height > maxContentY) {
+        pushNewPage();
+        startY = cursorY - 20;
+      }
+      currentLines.push({
+        isDiagram: true,
+        startY,
+        layout: diagLayout,
+      });
+
+      const afterY = startY + diagLayout.height + 16;
+      if (paper.ruled) {
+        const k = Math.max(0, Math.ceil((afterY - paper.topMargin) / lineSpacing));
+        cursorY = paper.topMargin + k * lineSpacing;
+      } else {
+        cursorY = afterY + 20;
+      }
+      if (cursorY > maxContentY) {
+        pushNewPage();
+      }
+      continue;
+    }
+
     const isHeading = block.type === 'heading';
     const scaleFactor = isHeading ? (block.level === 1 ? 1.12 : 1.05) : 1.0;
     const fontSize = Math.round(preset.fontSize * scaleFactor);
@@ -849,6 +917,21 @@ export async function generateHandwrittenPages(text, config = {}, onProgress = n
       const line = lines[lIdx];
       const lineSeed = (pageSeed + lIdx * 104729) >>> 0;
       const lineRng = createRng(lineSeed);
+
+      if (line.isDiagram) {
+        renderDiagramBlock(
+          ctx,
+          line.layout,
+          line.startY,
+          ink,
+          preset,
+          messiness,
+          measureCtx,
+          drawWordString,
+          lineSeed
+        );
+        continue;
+      }
 
       // Unruled paper naturally has gentle line-to-line slope & spacing drift
       if (!paper.ruled && lIdx > 0) {

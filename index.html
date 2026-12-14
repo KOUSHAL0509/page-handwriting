@@ -183,12 +183,43 @@
 
       <!-- Bottom Chat Input Composer -->
       <div class="composer-dock">
+        <!-- Hand-Drawn Diagram Builder Panel -->
+        <div id="diagram-panel" class="diagram-panel" hidden>
+          <div class="diagram-panel-header">
+            <div>
+              <span class="diagram-panel-title">Insert Human-Drawn Diagram</span>
+              <span class="diagram-panel-sub">Renders inline on the same page in ballpoint ink</span>
+            </div>
+            <button id="close-diagram-btn" class="ghost-btn" type="button">Close</button>
+          </div>
+
+          <div id="diagram-template-row" class="diagram-template-row">
+            <button type="button" class="tweak-chip active" data-template="ipo">Input → Process → Output</button>
+            <button type="button" class="tweak-chip" data-template="vertical">Vertical Flowchart</button>
+            <button type="button" class="tweak-chip" data-template="tree">Tree / Branches</button>
+            <button type="button" class="tweak-chip" data-template="cycle">Cycle Loop</button>
+            <button type="button" class="tweak-chip" data-template="box">Key Note Box</button>
+          </div>
+
+          <textarea
+            id="diagram-editor"
+            class="diagram-editor"
+            rows="4"
+            aria-label="Diagram definition"
+          ></textarea>
+
+          <div class="diagram-panel-footer">
+            <span class="diagram-syntax-hint">Shapes: <code>[Box]</code> · <code>&lt;Diamond&gt;</code> · <code>/Input-Output/</code> · <code>(Oval)</code> · <code>-&gt; Arrow</code></span>
+            <button id="insert-diagram-btn" class="generate-btn" type="button">Insert into Page Text</button>
+          </div>
+        </div>
+
         <form id="chat-form" class="composer-box">
           <textarea
             id="text-input"
             class="composer-textarea"
             rows="3"
-            placeholder="Paste or type your text here (supports # headings, - bullet points, Q1. numbers)..."
+            placeholder="Paste or type your text here (supports # headings, :- subheadings, (*) bullets, and [diagram] blocks)..."
             aria-label="Text to convert into handwriting"
           ></textarea>
           <div class="composer-footer">
@@ -197,6 +228,7 @@
               <span class="shortcut-hint">Enter to generate · Shift+Enter for new line</span>
             </div>
             <div class="composer-buttons">
+              <button id="open-diagram-btn" class="secondary-btn" type="button">+ Diagram</button>
               <button id="clear-input-btn" class="ghost-btn" type="button" hidden>Clear</button>
               <button id="generate-btn" class="generate-btn" type="submit">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">

@@ -10,12 +10,36 @@ import {
   downloadCanvasAsPng,
 } from './pdf-exporter.js';
 
+const DIAGRAM_TEMPLATES = {
+  ipo: `/Input/ -> <set of rules to obtain the expected output from the given input> -> /Output/`,
+  vertical: `vertical:
+(Start)
+[Read Input N]
+<Is N > 0?>
+[Calculate Result]
+(End)`,
+  tree: `tree:
+Algorithm Analysis
+- Priori Analysis
+- Posteriori Analysis
+- Space Complexity`,
+  cycle: `cycle:
+Plan -> Design -> Build -> Test`,
+  box: `box:
+Time Complexity: O(n log n)
+Space Complexity: O(n)`,
+};
+
 const SAMPLES = {
   algorithms: `Unit I
 Introduction to Algorithm:-
 Definition:- An algorithm is a sequence of unambiguous instructions for solving a problem.
 
 (*) It is a step by step procedure with the input to solve the problem in a finite amount of time to obtain the required output.
+
+[diagram]
+/Input/ -> <set of rules to obtain the expected output from the given input> -> /Output/
+[/diagram]
 
 Uses of Algorithm:-
 Computer Science, Mathematics, Operations Research, AI, Data Science.
@@ -26,8 +50,6 @@ Characteristics of an Algorithm:-
 (*) Well-defined Outputs
 (*) Finite-ness
 (*) Language Independent
-(*) Input
-(*) Output
 
 Properties of Algorithm:-
 (*) It should terminate after a finite time
@@ -95,6 +117,12 @@ const dom = {
   chatForm: document.getElementById('chat-form'),
   textInput: document.getElementById('text-input'),
   textStats: document.getElementById('text-stats'),
+  openDiagramBtn: document.getElementById('open-diagram-btn'),
+  diagramPanel: document.getElementById('diagram-panel'),
+  closeDiagramBtn: document.getElementById('close-diagram-btn'),
+  diagramTemplateRow: document.getElementById('diagram-template-row'),
+  diagramEditor: document.getElementById('diagram-editor'),
+  insertDiagramBtn: document.getElementById('insert-diagram-btn'),
   clearInputBtn: document.getElementById('clear-input-btn'),
   generateBtn: document.getElementById('generate-btn'),
   lightbox: document.getElementById('lightbox'),
@@ -561,6 +589,44 @@ function init() {
   dom.chatForm.addEventListener('submit', (e) => {
     e.preventDefault();
     handleGenerate(dom.textInput.value);
+  });
+
+  // Hand-Drawn Diagram Builder
+  dom.diagramEditor.value = DIAGRAM_TEMPLATES.ipo;
+  dom.openDiagramBtn.addEventListener('click', () => {
+    dom.diagramPanel.hidden = !dom.diagramPanel.hidden;
+    if (!dom.diagramPanel.hidden) {
+      dom.diagramEditor.focus();
+    }
+  });
+  dom.closeDiagramBtn.addEventListener('click', () => {
+    dom.diagramPanel.hidden = true;
+  });
+  dom.diagramTemplateRow.querySelectorAll('[data-template]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      dom.diagramTemplateRow.querySelectorAll('[data-template]').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      const key = btn.getAttribute('data-template');
+      dom.diagramEditor.value = DIAGRAM_TEMPLATES[key] || DIAGRAM_TEMPLATES.ipo;
+      dom.diagramEditor.focus();
+    });
+  });
+  dom.insertDiagramBtn.addEventListener('click', () => {
+    const rawDiag = dom.diagramEditor.value.trim();
+    if (!rawDiag) return;
+    const blockText = `[diagram]\n${rawDiag}\n[/diagram]`;
+    const el = dom.textInput;
+    const start = el.selectionStart ?? el.value.length;
+    const end = el.selectionEnd ?? el.value.length;
+    const before = el.value.slice(0, start);
+    const after = el.value.slice(end);
+    const prefixNewline = before && !before.endsWith('\n\n') ? (before.endsWith('\n') ? '\n' : '\n\n') : '';
+    const suffixNewline = after && !after.startsWith('\n\n') ? (after.startsWith('\n') ? '\n' : '\n\n') : '';
+    el.value = `${before}${prefixNewline}${blockText}${suffixNewline}${after}`;
+    dom.diagramPanel.hidden = true;
+    autoResizeTextarea();
+    updateInputStats();
+    el.focus();
   });
 
   // Sample cards
