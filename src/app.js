@@ -11,6 +11,30 @@ import {
 } from './pdf-exporter.js';
 
 const SAMPLES = {
+  algorithms: `Unit I
+Introduction to Algorithm:-
+Definition:- An algorithm is a sequence of unambiguous instructions for solving a problem.
+
+(*) It is a step by step procedure with the input to solve the problem in a finite amount of time to obtain the required output.
+
+Uses of Algorithm:-
+Computer Science, Mathematics, Operations Research, AI, Data Science.
+
+Characteristics of an Algorithm:-
+(*) Clear and unambiguous
+(*) Well-defined Inputs
+(*) Well-defined Outputs
+(*) Finite-ness
+(*) Language Independent
+(*) Input
+(*) Output
+
+Properties of Algorithm:-
+(*) It should terminate after a finite time
+(*) It should produce at least one output
+(*) It should take zero or more input
+(*) It should be deterministic means giving the same output for the same input case.`,
+
   biology: `# Cellular Respiration
 
 Cellular respiration is the process by which living cells break down glucose in the presence of oxygen to release usable energy in the form of ATP.
@@ -36,12 +60,13 @@ When we focus on showing up steadily instead of waiting for sudden bursts of mot
 };
 
 const state = {
-  presetId: 'average-student',
-  paperId: 'college-ruled',
-  inkId: 'blue-ballpoint',
-  messiness: 0.5,
+  presetId: 'student-notebook',
+  paperId: 'unruled-notebook',
+  inkId: 'navy-ballpoint',
+  messiness: 0.48,
   strikeouts: 'none',
   scanMode: 'clean',
+  backGhosting: true,
   showHeaderMarks: false,
   showPageNumbers: true,
   isGenerating: false,
@@ -59,6 +84,7 @@ const dom = {
   inkList: document.getElementById('ink-list'),
   messinessSlider: document.getElementById('messiness-slider'),
   messinessValue: document.getElementById('messiness-value'),
+  backGhostingToggle: document.getElementById('back-ghosting-toggle'),
   strikeoutsToggle: document.getElementById('strikeouts-toggle'),
   scanModeToggle: document.getElementById('scan-mode-toggle'),
   headerMarksToggle: document.getElementById('header-marks-toggle'),
@@ -408,10 +434,10 @@ async function renderIntoTurn(text, turnHandle) {
   };
 
   addTweak('Switch Ink', (cfg) => {
-    cfg.inkId = cfg.inkId === 'blue-ballpoint' ? 'black-gel' : 'blue-ballpoint';
+    cfg.inkId = cfg.inkId === 'black-gel' ? 'navy-ballpoint' : 'black-gel';
   });
-  addTweak('Ruled ↔ Plain', (cfg) => {
-    cfg.paperId = cfg.paperId === 'plain-a4' ? 'college-ruled' : 'plain-a4';
+  addTweak('Unruled ↔ Ruled', (cfg) => {
+    cfg.paperId = cfg.paperId === 'unruled-notebook' ? 'college-ruled' : 'unruled-notebook';
   });
   addTweak('Messier', (cfg) => {
     cfg.messiness = Math.min(1, (cfg.messiness ?? 0.5) + 0.2);
@@ -444,6 +470,7 @@ async function handleGenerate(rawText) {
     messiness: state.messiness,
     strikeouts: state.strikeouts,
     scanMode: state.scanMode,
+    backGhosting: state.backGhosting,
     showHeaderMarks: state.showHeaderMarks,
     showPageNumbers: state.showPageNumbers,
     seed: Math.floor(Math.random() * 0xffffffff),
@@ -488,6 +515,10 @@ function init() {
   dom.messinessSlider.addEventListener('input', (e) => {
     state.messiness = Number(e.target.value) / 100;
     dom.messinessValue.textContent = getMessinessLabel(state.messiness);
+  });
+
+  dom.backGhostingToggle.addEventListener('change', (e) => {
+    state.backGhosting = e.target.checked;
   });
 
   dom.strikeoutsToggle.addEventListener('change', (e) => {

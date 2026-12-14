@@ -4,6 +4,25 @@ export const PAGE_WIDTH = 1240;
 export const PAGE_HEIGHT = 1754;
 
 export const PAPER_SPECS = {
+  'unruled-notebook': {
+    id: 'unruled-notebook',
+    label: 'Unruled Notebook',
+    baseColor: '#f6f7f8',
+    tintBottom: '#edf0f3',
+    lineColor: null,
+    marginColor: null,
+    topMargin: 118,
+    lineHeight: 50,
+    leftMargin: 108,
+    marginLineX: 0,
+    rightMargin: 72,
+    bottomMargin: 96,
+    ruled: false,
+    holes: false,
+    doubleMargin: false,
+    spineShadow: true,
+    gridSize: 0,
+  },
   'college-ruled': {
     id: 'college-ruled',
     label: 'College Ruled',
@@ -161,6 +180,44 @@ function drawOrganicRuleLine(ctx, x1, y1, x2, y2, seed, color, lineWidth = 1.15)
   ctx.restore();
 }
 
+function drawBackPageGhosting(ctx, spec, pageSeed) {
+  const rng = createRng(pageSeed ^ 0x4b912);
+  ctx.save();
+  ctx.translate(PAGE_WIDTH, 0);
+  ctx.scale(-1, 1); // Mirror horizontally like ink showing through from the back page
+  ctx.font = "400 30px 'Waiting for the Sunrise', 'Kalam', cursive";
+  ctx.fillStyle = 'rgba(30, 48, 92, 0.045)';
+  ctx.strokeStyle = 'rgba(30, 48, 92, 0.04)';
+  ctx.lineWidth = 1.1;
+
+  const ghostLines = [
+    'Analyzing algorithm efficiency based on time and space',
+    '(*) Priori analysis before execution on machine',
+    '(*) Posteriori analysis after running program',
+    'Expressing an algorithm in natural language or flowchart',
+    'Step 1: Initialize variables and read input values',
+    'Step 2: Apply iterative procedure until termination',
+    'Divide and conquer splits problem into subproblems',
+  ];
+
+  const startY = spec.topMargin + 40;
+  for (let row = 0; row < 18; row++) {
+    if (rng() < 0.25) continue;
+    const y = startY + row * 72 + signedRange(rng, 8);
+    const x = 140 + rng() * 140;
+    const text = ghostLines[Math.floor(rng() * ghostLines.length)].slice(
+      0,
+      18 + Math.floor(rng() * 24)
+    );
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(signedRange(rng, 0.015));
+    ctx.fillText(text, 0, 0);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
 function drawBinderHoles(ctx) {
   const holeY = [PAGE_HEIGHT * 0.16, PAGE_HEIGHT * 0.5, PAGE_HEIGHT * 0.84];
   const holeX = 58;
@@ -307,6 +364,22 @@ export function renderPaperBackground(ctx, paperId, pageSeed, options = {}) {
 
   if (spec.holes) {
     drawBinderHoles(ctx);
+  }
+
+  // Subtle reverse-side ink ghosting through thin notebook paper
+  if (options.backGhosting) {
+    drawBackPageGhosting(ctx, spec, pageSeed);
+  }
+
+  // Subtle left spine binding fold shadow (like a spiral/sewn notebook photo)
+  if (spec.spineShadow || options.scanMode === 'photo') {
+    const spineW = spec.spineShadow ? 68 : 44;
+    const spineGrad = ctx.createLinearGradient(0, 0, spineW, 0);
+    spineGrad.addColorStop(0, 'rgba(38, 42, 52, 0.16)');
+    spineGrad.addColorStop(0.28, 'rgba(38, 42, 52, 0.06)');
+    spineGrad.addColorStop(1, 'rgba(38, 42, 52, 0)');
+    ctx.fillStyle = spineGrad;
+    ctx.fillRect(0, 0, spineW, PAGE_HEIGHT);
   }
 
   // Optional faint date / page header label in top corner for realism

@@ -88,6 +88,15 @@
 
           <label class="toggle-row">
             <div>
+              <span class="toggle-title">Back-Page Ghosting</span>
+              <span class="toggle-desc">Faint ink showing through thin paper</span>
+            </div>
+            <input id="back-ghosting-toggle" type="checkbox" class="toggle-input" checked />
+            <span class="toggle-switch"></span>
+          </label>
+
+          <label class="toggle-row">
+            <div>
               <span class="toggle-title">Occasional Strike-outs</span>
               <span class="toggle-desc">Natural crossed-out typo fixes</span>
             </div>
@@ -135,7 +144,7 @@
             </svg>
           </button>
           <span class="topbar-title">Handwriting Chat</span>
-          <span id="active-config-pill" class="config-pill">Average Student · College Ruled · Blue Ballpoint</span>
+          <span id="active-config-pill" class="config-pill">Student Notebook · Unruled Notebook · Ballpoint Navy</span>
         </div>
         <div class="topbar-right">
           <button id="mobile-style-btn" class="secondary-btn mobile-only" type="button">Styles</button>
@@ -153,20 +162,20 @@
           </p>
 
           <div class="sample-grid">
+            <button class="sample-card" type="button" data-sample="algorithms">
+              <span class="sample-tag">Reference Notes</span>
+              <span class="sample-title">Algorithms Unit I</span>
+              <span class="sample-preview">Unit I&#10;Introduction to Algorithm:-&#10;Definition:- An algorithm is a sequence...</span>
+            </button>
             <button class="sample-card" type="button" data-sample="biology">
-              <span class="sample-tag">Ruled Notes</span>
-              <span class="sample-title">Biology Cell Respiration</span>
+              <span class="sample-tag">Biology Notes</span>
+              <span class="sample-title">Cellular Respiration</span>
               <span class="sample-preview"># Cellular Respiration&#10;Cellular respiration converts glucose into ATP...</span>
             </button>
             <button class="sample-card" type="button" data-sample="exam">
               <span class="sample-tag">Q&amp;A Assignment</span>
               <span class="sample-title">History Short Answers</span>
               <span class="sample-preview">Q1. Explain the main causes of the Industrial Revolution...</span>
-            </button>
-            <button class="sample-card" type="button" data-sample="essay">
-              <span class="sample-tag">Multi-Paragraph</span>
-              <span class="sample-title">Reflective Essay Draft</span>
-              <span class="sample-preview">Good habits rarely feel dramatic while we are building them...</span>
             </button>
           </div>
         </div>

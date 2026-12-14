@@ -48,6 +48,27 @@
   font-display: swap;
   src: url('assets/fonts/shadows-into-light-two-400.woff2') format('woff2');
 }
+@font-face {
+  font-family: 'Waiting for the Sunrise';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('assets/fonts/waiting-for-the-sunrise-400.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Reenie Beanie';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('assets/fonts/reenie-beanie-400.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Coming Soon';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('assets/fonts/coming-soon-400.woff2') format('woff2');
+}
 
 :root {
   --bg-app: #f5f4ef;

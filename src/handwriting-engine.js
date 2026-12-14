@@ -8,6 +8,54 @@ import {
 } from './paper-renderer.js';
 
 export const HANDWRITING_PRESETS = {
+  'student-notebook': {
+    id: 'student-notebook',
+    name: 'Student Notebook',
+    subtitle: 'Fine ballpoint print (Reference)',
+    fontFamily: "'Waiting for the Sunrise', 'Shadows Into Light Two', 'Ink Free', cursive",
+    fontWeight: '400',
+    fontSize: 35,
+    baseSlant: -0.025,
+    letterSpacing: 0.5,
+    wordSpacing: 19,
+    defaultMessiness: 0.48,
+    baselineOffset: -10,
+    bulletStyle: 'circled-star',
+    doubleUnderline: true,
+    fineStroke: true,
+  },
+  'register-fast': {
+    id: 'register-fast',
+    name: 'Fast Register',
+    subtitle: 'Light, hurried fine-pen notes',
+    fontFamily: "'Reenie Beanie', 'Nothing You Could Do', cursive",
+    fontWeight: '400',
+    fontSize: 37,
+    baseSlant: -0.05,
+    letterSpacing: 0.4,
+    wordSpacing: 18,
+    defaultMessiness: 0.56,
+    baselineOffset: -10,
+    bulletStyle: 'circled-star',
+    doubleUnderline: false,
+    fineStroke: true,
+  },
+  'clean-print': {
+    id: 'clean-print',
+    name: 'Clean Student Print',
+    subtitle: 'Balanced upright notebook hand',
+    fontFamily: "'Coming Soon', 'Patrick Hand', cursive",
+    fontWeight: '400',
+    fontSize: 27,
+    baseSlant: -0.03,
+    letterSpacing: 0.4,
+    wordSpacing: 17,
+    defaultMessiness: 0.36,
+    baselineOffset: -10,
+    bulletStyle: 'dot',
+    doubleUnderline: false,
+    fineStroke: true,
+  },
   'average-student': {
     id: 'average-student',
     name: 'Average Student',
@@ -89,6 +137,13 @@ export const HANDWRITING_PRESETS = {
 };
 
 export const INK_PRESETS = {
+  'navy-ballpoint': {
+    id: 'navy-ballpoint',
+    label: 'Ballpoint Navy',
+    hex: '#1e3162',
+    alphaBase: 0.87,
+    isPencil: false,
+  },
   'blue-ballpoint': {
     id: 'blue-ballpoint',
     label: 'Blue Ballpoint',
@@ -145,6 +200,9 @@ function getScratch() {
 export async function ensureFontsLoaded() {
   if (!document.fonts) return;
   const targets = [
+    "400 35px 'Waiting for the Sunrise'",
+    "400 37px 'Reenie Beanie'",
+    "400 27px 'Coming Soon'",
     "300 32px 'Kalam'",
     "400 32px 'Kalam'",
     "400 36px 'Caveat'",
@@ -205,20 +263,62 @@ function parseInputLines(rawText) {
     // Markdown headings
     const hMatch = trimmed.match(/^(#{1,3})\s+(.+)$/);
     if (hMatch) {
+      const headingText = hMatch[2].trim();
+      const isUnit = i === 0 && /^(Unit|Chapter|Module|Part)\b/i.test(headingText);
       blocks.push({
         type: 'heading',
         level: hMatch[1].length,
-        text: hMatch[2].trim(),
+        centered: isUnit,
+        doubleUnderline: isUnit || hMatch[1].length === 1,
+        text: headingText,
       });
       continue;
     }
 
-    // Bullet lists
-    const bMatch = trimmed.match(/^[-*•]\s+(.+)$/);
+    // Centered top unit/chapter title without '#' (e.g. "Unit I", "Chapter 2")
+    if (i <= 1 && /^(Unit|Chapter|Module|Part)\s+[IVX0-9]+(?:\s*[-:]\s*.*)?$/i.test(trimmed)) {
+      blocks.push({
+        type: 'heading',
+        level: 1,
+        centered: true,
+        doubleUnderline: true,
+        text: trimmed,
+      });
+      continue;
+    }
+
+    // Bullet lists including "(*) item", "- item", "* item"
+    const bMatch = trimmed.match(/^(?:\(\*\)|[-*•])\s+(.+)$/);
     if (bMatch) {
       blocks.push({
         type: 'bullet',
         text: bMatch[1].trim(),
+      });
+      continue;
+    }
+
+    // Hanging label prefix like "Definition:- An algorithm is..."
+    const hangMatch = trimmed.match(
+      /^(Definition|Note|Example|Theorem|Formula|Proof|Syntax|Remark)\s*(?::-|:)\s+(.+)$/i
+    );
+    if (hangMatch) {
+      const hasDash = trimmed.includes(':-');
+      blocks.push({
+        type: 'hanging',
+        prefix: `${hangMatch[1].trim()}${hasDash ? ':-' : ':'}`,
+        text: hangMatch[2].trim(),
+      });
+      continue;
+    }
+
+    // Topic heading ending with ":-" (e.g. "Introduction to Algorithm:-")
+    if (/^.{3,68}:-$/.test(trimmed)) {
+      blocks.push({
+        type: 'heading',
+        level: 2,
+        centered: false,
+        doubleUnderline: true,
+        text: trimmed,
       });
       continue;
     }
@@ -264,21 +364,27 @@ function parseInputLines(rawText) {
   return blocks;
 }
 
-function drawHandUnderline(ctx, x1, x2, y, inkHex, alpha, rng) {
-  ctx.save();
-  ctx.strokeStyle = inkHex;
-  ctx.globalAlpha = alpha * 0.85;
-  ctx.lineWidth = 2.0 + rng() * 0.6;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  const midX = (x1 + x2) * 0.5;
-  const startY = y + signedRange(rng, 1.5);
-  const midY = y + signedRange(rng, 2.2);
-  const endY = y + signedRange(rng, 1.8);
-  ctx.moveTo(x1 - 2, startY);
-  ctx.quadraticCurveTo(midX, midY, x2 + 3, endY);
-  ctx.stroke();
-  ctx.restore();
+function drawHandUnderline(ctx, x1, x2, y, inkHex, alpha, rng, double = false, fineStroke = false) {
+  const strokes = double ? 2 : 1;
+  for (let s = 0; s < strokes; s++) {
+    ctx.save();
+    ctx.strokeStyle = inkHex;
+    ctx.globalAlpha = alpha * (s === 0 ? 0.85 : 0.72);
+    ctx.lineWidth = (fineStroke ? 1.45 : 1.95) + rng() * 0.45;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    const yOff = s * (4.5 + rng() * 1.2);
+    const xStart = x1 - 2 + s * (3 + rng() * 4);
+    const xEnd = x2 + 3 - s * (2 + rng() * 5);
+    const midX = (xStart + xEnd) * 0.5;
+    const startY = y + yOff + signedRange(rng, 1.4);
+    const midY = y + yOff + signedRange(rng, 2.0);
+    const endY = y + yOff + signedRange(rng, 1.6);
+    ctx.moveTo(xStart, startY);
+    ctx.quadraticCurveTo(midX, midY, xEnd, endY);
+    ctx.stroke();
+    ctx.restore();
+  }
 }
 
 function drawHandStrikeout(ctx, x1, x2, midY, inkHex, alpha, rng) {
@@ -302,13 +408,40 @@ function drawHandStrikeout(ctx, x1, x2, midY, inkHex, alpha, rng) {
   ctx.restore();
 }
 
-function drawHandBullet(ctx, x, baselineY, fontSize, inkHex, alpha, rng) {
+function drawHandBullet(ctx, x, baselineY, fontSize, inkHex, alpha, rng, style = 'dot') {
   ctx.save();
   ctx.strokeStyle = inkHex;
   ctx.fillStyle = inkHex;
   ctx.globalAlpha = alpha;
-  const cy = baselineY - fontSize * 0.28 + signedRange(rng, 1.2);
+  const cy =
+    baselineY -
+    fontSize * (style === 'circled-star' ? 0.22 : 0.27) +
+    signedRange(rng, 1.2);
   const cx = x + signedRange(rng, 1.2);
+
+  if (style === 'circled-star') {
+    // Iconic hand-drawn small circle with star/asterisk inside (from reference notebook)
+    ctx.lineWidth = 1.35 + rng() * 0.35;
+    ctx.lineCap = 'round';
+    const rx = 7.4 + rng() * 1.4;
+    const ry = 6.8 + rng() * 1.4;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, signedRange(rng, 0.35), 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Inner star/asterisk (3 short intersecting strokes)
+    ctx.lineWidth = 1.15 + rng() * 0.25;
+    const sr = 3.8 + rng() * 0.9;
+    for (let k = 0; k < 3; k++) {
+      const ang = (k * Math.PI) / 3 + signedRange(rng, 0.18);
+      ctx.beginPath();
+      ctx.moveTo(cx - Math.cos(ang) * sr, cy - Math.sin(ang) * sr);
+      ctx.lineTo(cx + Math.cos(ang) * sr, cy + Math.sin(ang) * sr);
+      ctx.stroke();
+    }
+    ctx.restore();
+    return;
+  }
 
   if (rng() < 0.72) {
     // Organic filled pen dot / slightly irregular loop
@@ -342,6 +475,7 @@ function drawOrganicGlyph(pageCtx, ch, x, y, params, rng) {
     inkHex,
     alphaBase,
     isPencil,
+    fineStroke,
     messiness,
     baseSlant,
     charWidth,
@@ -363,11 +497,11 @@ function drawOrganicGlyph(pageCtx, ch, x, y, params, rng) {
   sCtx.globalAlpha = pressure;
   sCtx.fillText(ch, originX, originY);
 
-  // Subtle ballpoint ink bleed / pooling pass
-  if (!isPencil) {
+  // Subtle ballpoint ink bleed / pooling pass (kept subtle for fine ballpoint presets)
+  if (!isPencil && !fineStroke) {
     sCtx.globalAlpha = pressure * 0.22;
     sCtx.fillText(ch, originX + 0.35, originY + 0.25);
-  } else {
+  } else if (isPencil) {
     // Pencil tooth grain micro-gaps
     sCtx.globalCompositeOperation = 'destination-out';
     sCtx.fillStyle = 'rgba(0,0,0,0.35)';
@@ -472,9 +606,9 @@ function measureTokenTokens(measureCtx, word, preset, messiness) {
 export async function generateHandwrittenPages(text, config = {}, onProgress = null) {
   await ensureFontsLoaded();
 
-  const preset = HANDWRITING_PRESETS[config.presetId] || HANDWRITING_PRESETS['average-student'];
-  const paper = PAPER_SPECS[config.paperId] || PAPER_SPECS['college-ruled'];
-  const ink = INK_PRESETS[config.inkId] || INK_PRESETS['blue-ballpoint'];
+  const preset = HANDWRITING_PRESETS[config.presetId] || HANDWRITING_PRESETS['student-notebook'];
+  const paper = PAPER_SPECS[config.paperId] || PAPER_SPECS['unruled-notebook'];
+  const ink = INK_PRESETS[config.inkId] || INK_PRESETS['navy-ballpoint'];
 
   const messiness =
     typeof config.messiness === 'number' ? Math.max(0, Math.min(1, config.messiness)) : preset.defaultMessiness;
@@ -483,6 +617,7 @@ export async function generateHandwrittenPages(text, config = {}, onProgress = n
   const scanMode = config.scanMode || 'clean'; // 'clean' | 'photo'
   const showHeaderMarks = Boolean(config.showHeaderMarks);
   const showPageNumbers = config.showPageNumbers !== false;
+  const backGhosting = Boolean(config.backGhosting);
 
   const blocks = parseInputLines(text);
   const pages = [];
@@ -525,20 +660,30 @@ export async function generateHandwrittenPages(text, config = {}, onProgress = n
     }
 
     const isHeading = block.type === 'heading';
-    const scaleFactor = isHeading ? (block.level === 1 ? 1.15 : 1.07) : 1.0;
+    const scaleFactor = isHeading ? (block.level === 1 ? 1.12 : 1.05) : 1.0;
     const fontSize = Math.round(preset.fontSize * scaleFactor);
     const fontSpec = `${preset.fontWeight} ${fontSize}px ${preset.fontFamily}`;
     measureCtx.font = fontSpec;
 
     let indentX = 0;
-    if (block.type === 'bullet') indentX = 34;
+    let hangingPrefixWidth = 0;
+    if (block.type === 'bullet') indentX = 36;
     else if (block.type === 'paragraph' && block.indent) indentX = block.indent;
-    else if (block.type === 'numbered') {
+    else if (block.type === 'hanging') {
+      hangingPrefixWidth = measureTokenTokens(measureCtx, block.prefix, preset, messiness) + preset.wordSpacing;
+      indentX = hangingPrefixWidth;
+    } else if (block.type === 'numbered') {
       const marginFits = paper.marginLineX > 0 && block.prefix.length <= 5;
       indentX = marginFits ? 0 : measureTokenTokens(measureCtx, block.prefix + ' ', preset, messiness);
     }
 
     const baseStartX = paper.leftMargin + indentX;
+    const continuationX =
+      block.type === 'bullet'
+        ? paper.leftMargin + 36
+        : block.type === 'hanging'
+          ? paper.leftMargin + hangingPrefixWidth
+          : paper.leftMargin;
     const maxLineX = PAGE_WIDTH - paper.rightMargin;
     const words = block.text.split(/\s+/).filter(Boolean);
 
@@ -550,22 +695,32 @@ export async function generateHandwrittenPages(text, config = {}, onProgress = n
       if (cursorY > maxContentY) {
         pushNewPage();
       }
+      let startX = isFirstLineOfBlock ? baseStartX : continuationX;
+      if (block.centered && lineWords.length > 0) {
+        const totalLineW = lineWords.reduce(
+          (sum, tok) => sum + (tok.spaceBefore || 0) + (tok.typoWidth || 0) + tok.width,
+          0
+        );
+        startX = Math.max(paper.leftMargin, Math.round((PAGE_WIDTH - totalLineW) * 0.5));
+      }
       currentLines.push({
         y: cursorY,
-        startX: isFirstLineOfBlock ? baseStartX : paper.leftMargin + (block.type === 'bullet' ? 34 : 0),
+        startX,
         words: lineWords,
         squeezeRatio,
         fontSize,
         fontSpec,
         isHeading,
         headingLevel: block.level || 0,
+        doubleUnderline: Boolean(block.doubleUnderline),
         bulletOnFirst: isFirstLineOfBlock && block.type === 'bullet',
+        hangingPrefix: isFirstLineOfBlock && block.type === 'hanging' ? block.prefix : null,
         marginPrefix:
           isFirstLineOfBlock && block.type === 'numbered' ? block.prefix : null,
       });
-      cursorY += lineSpacing + (isHeading && block.level === 1 ? 4 : 0);
+      cursorY += lineSpacing + (isHeading ? (block.level === 1 ? 8 : 4) : 0);
       lineWords = [];
-      lineX = paper.leftMargin + (block.type === 'bullet' ? 34 : 0);
+      lineX = continuationX;
       isFirstLineOfBlock = false;
     };
 
@@ -680,7 +835,11 @@ export async function generateHandwrittenPages(text, config = {}, onProgress = n
     canvas.height = PAGE_HEIGHT;
     const ctx = canvas.getContext('2d');
 
-    renderPaperBackground(ctx, paper.id, pageSeed, { showHeaderMarks });
+    renderPaperBackground(ctx, paper.id, pageSeed, {
+      showHeaderMarks,
+      backGhosting,
+      scanMode,
+    });
 
     const lines = layoutPages[pIdx];
     const unruledSlopeScale = paper.ruled ? 0.14 : 1.0;
@@ -728,6 +887,7 @@ export async function generateHandwrittenPages(text, config = {}, onProgress = n
           inkHex: ink.hex,
           alphaBase: ink.alphaBase,
           isPencil: ink.isPencil,
+          fineStroke: Boolean(preset.fineStroke),
           messiness,
           baseSlant: preset.baseSlant,
           letterSpacing: preset.letterSpacing,
@@ -740,16 +900,47 @@ export async function generateHandwrittenPages(text, config = {}, onProgress = n
         }
       }
 
-      // Draw hand-drawn bullet dot/dash
+      // Draw hanging label prefix (e.g. "Definition:-") at left margin
+      if (line.hangingPrefix) {
+        const hpX = paper.leftMargin + signedRange(lineRng, 2.5);
+        const hpY = lineBaseY + signedRange(lineRng, 1.2);
+        const hpW = drawWordString(ctx, line.hangingPrefix, hpX, hpY, {
+          fontSpec: line.fontSpec,
+          fontSize: line.fontSize,
+          inkHex: ink.hex,
+          alphaBase: Math.min(0.96, ink.alphaBase + 0.03),
+          isPencil: ink.isPencil,
+          fineStroke: Boolean(preset.fineStroke),
+          messiness,
+          baseSlant: preset.baseSlant,
+          letterSpacing: preset.letterSpacing,
+          measureCtx,
+          squeezeRatio: 1,
+        }, lineRng);
+        drawHandUnderline(
+          ctx,
+          hpX,
+          hpX + hpW - 14,
+          hpY + 6,
+          ink.hex,
+          ink.alphaBase,
+          lineRng,
+          false,
+          Boolean(preset.fineStroke)
+        );
+      }
+
+      // Draw hand-drawn bullet (circled-star, dot, or dash)
       if (line.bulletOnFirst) {
         drawHandBullet(
           ctx,
-          line.startX - 18,
+          line.startX - 20,
           lineBaseY,
           line.fontSize,
           ink.hex,
           ink.alphaBase,
-          lineRng
+          lineRng,
+          preset.bulletStyle || 'dot'
         );
       }
 
@@ -784,6 +975,7 @@ export async function generateHandwrittenPages(text, config = {}, onProgress = n
               inkHex: ink.hex,
               alphaBase: ink.alphaBase,
               isPencil: ink.isPencil,
+              fineStroke: Boolean(preset.fineStroke),
               messiness,
               baseSlant: preset.baseSlant,
               letterSpacing: preset.letterSpacing,
@@ -814,8 +1006,9 @@ export async function generateHandwrittenPages(text, config = {}, onProgress = n
             fontSpec: line.fontSpec,
             fontSize: line.fontSize,
             inkHex: ink.hex,
-            alphaBase: line.alphaBase + (line.isHeading ? 0.04 : 0),
+            alphaBase: Math.min(0.96, ink.alphaBase + (line.isHeading ? 0.04 : 0)),
             isPencil: ink.isPencil,
+            fineStroke: Boolean(preset.fineStroke),
             messiness,
             baseSlant: preset.baseSlant,
             letterSpacing: preset.letterSpacing,
@@ -829,7 +1022,7 @@ export async function generateHandwrittenPages(text, config = {}, onProgress = n
         contentEndX = cursorX;
       }
 
-      // Subtle hand-drawn underline on headings
+      // Subtle hand-drawn single or double underline on headings
       if (line.isHeading && contentEndX > contentStartX + 10) {
         drawHandUnderline(
           ctx,
@@ -838,7 +1031,9 @@ export async function generateHandwrittenPages(text, config = {}, onProgress = n
           lineBaseY + 7 + (contentEndX - contentStartX) * lineSlope * 0.5,
           ink.hex,
           ink.alphaBase,
-          lineRng
+          lineRng,
+          Boolean(line.doubleUnderline || preset.doubleUnderline),
+          Boolean(preset.fineStroke)
         );
       }
     }
@@ -878,6 +1073,7 @@ function drawWordString(ctx, word, startX, baseY, opts, rng) {
     inkHex,
     alphaBase,
     isPencil,
+    fineStroke,
     messiness,
     baseSlant,
     letterSpacing,
@@ -915,6 +1111,7 @@ function drawWordString(ctx, word, startX, baseY, opts, rng) {
           inkHex,
           alphaBase,
           isPencil,
+          fineStroke,
           messiness,
           baseSlant,
           charWidth: rawW,
