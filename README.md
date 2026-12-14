@@ -14,7 +14,8 @@ Or double-click `start.bat` on Windows to start the local server and open `http:
 
 ## Features
 
-- **Chat-Style Generator**: Paste paragraphs, `# headings`, `- bullet lists`, or `Q1.` questions into the bottom composer and click **Generate**.
+- **Chat-Style Generator**: Paste paragraphs, `# headings`, `:-` topic headings, `(*)`/`-` bullet lists, `Q1.` questions, `[diagram]` blocks, or upload/paste a **diagram picture** directly (`+ Picture`) and click **Generate**.
+- **Human-Drawn Diagrams & Picture-to-Sketch**: Create flowcharts, trees, and cycles inline with `+ Diagram`, or attach any picture/screenshot to automatically extract edges and trace it onto the page in the active ballpoint ink.
 - **Average Student Handwriting Engine**:
   - Smooth wrist-pivot arc and 1D noise baseline drift across each line
   - Baseline-anchored per-glyph deformation so repeated letters (`e`, `a`, `t`, `s`) never look identical

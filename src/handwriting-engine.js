@@ -11,6 +11,10 @@ import {
   layoutDiagramBlock,
   renderDiagramBlock,
 } from './sketch-renderer.js';
+import {
+  computeImageDiagramSize,
+  renderImageAsHandSketch,
+} from './image-sketch.js';
 
 export const HANDWRITING_PRESETS = {
   'student-notebook': {
@@ -262,6 +266,17 @@ function parseInputLines(rawText) {
 
     if (!trimmed) {
       blocks.push({ type: 'blank' });
+      continue;
+    }
+
+    // Direct uploaded picture diagram tag e.g. "[image-diagram:img_1 | photo.png]"
+    const imgMatch = trimmed.match(/^\[image-diagram:([^\s|\]]+)(?:\s*\|\s*([^\]]+))?\]$/i);
+    if (imgMatch) {
+      blocks.push({
+        type: 'image-diagram',
+        imageId: imgMatch[1].trim(),
+        label: imgMatch[2] ? imgMatch[2].trim() : '',
+      });
       continue;
     }
 
@@ -693,6 +708,61 @@ export async function generateHandwrittenPages(text, config = {}, onProgress = n
       continue;
     }
 
+    if (block.type === 'image-diagram') {
+      const registry = config.imageRegistry;
+      const entry =
+        registry instanceof Map
+          ? registry.get(block.imageId)
+          : registry
+            ? registry[block.imageId]
+            : null;
+      if (!entry || !entry.img) {
+        continue;
+      }
+
+      const availWidth = PAGE_WIDTH - paper.leftMargin - paper.rightMargin;
+      const maxPageH = PAGE_HEIGHT - paper.topMargin - paper.bottomMargin;
+      const targetSize = computeImageDiagramSize(entry, availWidth, maxPageH);
+      const sketchCanvas = renderImageAsHandSketch(
+        entry.img,
+        targetSize.width,
+        targetSize.height,
+        ink,
+        messiness,
+        entry.mode || 'outline',
+        (seedBase + bIdx * 131 + 17) >>> 0
+      );
+
+      let startY = cursorY - 20;
+      if (currentLines.length > 0 && startY + sketchCanvas.height > maxContentY) {
+        pushNewPage();
+        startY = cursorY - 20;
+      }
+      const startX = Math.max(
+        paper.leftMargin,
+        Math.round(paper.leftMargin + (availWidth - sketchCanvas.width) * 0.5)
+      );
+
+      currentLines.push({
+        isImageDiagram: true,
+        startX,
+        startY,
+        sketchCanvas,
+      });
+
+      const afterY = startY + sketchCanvas.height + 18;
+      if (paper.ruled) {
+        const k = Math.max(0, Math.ceil((afterY - paper.topMargin) / lineSpacing));
+        cursorY = paper.topMargin + k * lineSpacing;
+      } else {
+        cursorY = afterY + 20;
+      }
+      if (cursorY > maxContentY) {
+        pushNewPage();
+      }
+      continue;
+    }
+
     if (block.type === 'diagram') {
       const diagLayout = layoutDiagramBlock(
         block.spec,
@@ -917,6 +987,11 @@ export async function generateHandwrittenPages(text, config = {}, onProgress = n
       const line = lines[lIdx];
       const lineSeed = (pageSeed + lIdx * 104729) >>> 0;
       const lineRng = createRng(lineSeed);
+
+      if (line.isImageDiagram) {
+        ctx.drawImage(line.sketchCanvas, line.startX, line.startY);
+        continue;
+      }
 
       if (line.isDiagram) {
         renderDiagramBlock(

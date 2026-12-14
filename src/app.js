@@ -9,6 +9,7 @@ import {
   downloadAllCanvasesAsPdf,
   downloadCanvasAsPng,
 } from './pdf-exporter.js';
+import { loadImageFile } from './image-sketch.js';
 
 const DIAGRAM_TEMPLATES = {
   ipo: `/Input/ -> <set of rules to obtain the expected output from the given input> -> /Output/`,
@@ -117,6 +118,10 @@ const dom = {
   chatForm: document.getElementById('chat-form'),
   textInput: document.getElementById('text-input'),
   textStats: document.getElementById('text-stats'),
+  attachmentStrip: document.getElementById('attachment-strip'),
+  pictureFileInput: document.getElementById('picture-file-input'),
+  addPictureBtn: document.getElementById('add-picture-btn'),
+  panelUploadPictureBtn: document.getElementById('panel-upload-picture-btn'),
   openDiagramBtn: document.getElementById('open-diagram-btn'),
   diagramPanel: document.getElementById('diagram-panel'),
   closeDiagramBtn: document.getElementById('close-diagram-btn'),
@@ -139,6 +144,117 @@ let lightboxState = {
   dataUrls: [],
   index: 0,
 };
+
+const imageRegistry = new Map();
+let imageCounter = 0;
+
+function extractReferencedImageIds(text) {
+  const ids = [];
+  const regex = /\[image-diagram:([^\s|\]]+)(?:\s*\|[^\]]*)?\]/gi;
+  let m;
+  while ((m = regex.exec(text || '')) !== null) {
+    if (!ids.includes(m[1])) ids.push(m[1]);
+  }
+  return ids;
+}
+
+function insertBlockAtCursor(textarea, blockText) {
+  const start = textarea.selectionStart ?? textarea.value.length;
+  const end = textarea.selectionEnd ?? textarea.value.length;
+  const before = textarea.value.slice(0, start);
+  const after = textarea.value.slice(end);
+  const prefix = before && !before.endsWith('\n\n') ? (before.endsWith('\n') ? '\n' : '\n\n') : '';
+  const suffix = after && !after.startsWith('\n\n') ? (after.startsWith('\n') ? '\n' : '\n\n') : '';
+  textarea.value = `${before}${prefix}${blockText}${suffix}${after}`;
+  autoResizeTextarea();
+  updateInputStats();
+  renderAttachmentStrip();
+}
+
+function renderAttachmentStrip() {
+  const referencedIds = extractReferencedImageIds(dom.textInput.value);
+  const entries = referencedIds.map((id) => imageRegistry.get(id)).filter(Boolean);
+
+  dom.attachmentStrip.innerHTML = '';
+  if (entries.length === 0) {
+    dom.attachmentStrip.hidden = true;
+    return;
+  }
+
+  dom.attachmentStrip.hidden = false;
+  for (const entry of entries) {
+    const chip = document.createElement('div');
+    chip.className = 'attachment-chip';
+
+    const thumb = document.createElement('img');
+    thumb.className = 'attachment-thumb';
+    thumb.src = entry.previewUrl;
+    thumb.alt = entry.name;
+
+    const meta = document.createElement('div');
+    meta.className = 'attachment-meta';
+
+    const nameEl = document.createElement('span');
+    nameEl.className = 'attachment-name';
+    nameEl.textContent = entry.name;
+
+    const modeBtn = document.createElement('button');
+    modeBtn.type = 'button';
+    modeBtn.className = 'attachment-mode-btn';
+    modeBtn.title = 'Click to switch between Outline Sketch and Detailed Trace';
+    modeBtn.textContent = entry.mode === 'trace' ? 'Mode: Detailed Trace' : 'Mode: Outline Sketch';
+    modeBtn.addEventListener('click', () => {
+      entry.mode = entry.mode === 'trace' ? 'outline' : 'trace';
+      modeBtn.textContent = entry.mode === 'trace' ? 'Mode: Detailed Trace' : 'Mode: Outline Sketch';
+    });
+
+    meta.append(nameEl, modeBtn);
+
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'attachment-remove-btn';
+    removeBtn.setAttribute('aria-label', `Remove ${entry.name}`);
+    removeBtn.textContent = '×';
+    removeBtn.addEventListener('click', () => {
+      const escapedId = entry.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const tagRegex = new RegExp(`\\n?\\[image-diagram:${escapedId}(?:\\s*\\|[^\\]]*)?\\]\\n?`, 'gi');
+      dom.textInput.value = dom.textInput.value.replace(tagRegex, '\n').replace(/\n{3,}/g, '\n\n').trim();
+      autoResizeTextarea();
+      updateInputStats();
+      renderAttachmentStrip();
+    });
+
+    chip.append(thumb, meta, removeBtn);
+    dom.attachmentStrip.appendChild(chip);
+  }
+}
+
+async function attachPictureFiles(files) {
+  const imageFiles = Array.from(files || []).filter((f) => f && f.type && f.type.startsWith('image/'));
+  if (!imageFiles.length) return;
+
+  for (const file of imageFiles) {
+    try {
+      const loaded = await loadImageFile(file);
+      const id = `img_${++imageCounter}`;
+      const cleanName = loaded.name.replace(/[\[\]|]/g, '');
+      imageRegistry.set(id, {
+        id,
+        name: cleanName,
+        img: loaded.img,
+        width: loaded.width,
+        height: loaded.height,
+        previewUrl: loaded.previewUrl,
+        mode: 'outline',
+      });
+      insertBlockAtCursor(dom.textInput, `[image-diagram:${id} | ${cleanName}]`);
+    } catch {
+      // Ignore unreadable image files gracefully
+    }
+  }
+  dom.diagramPanel.hidden = true;
+  dom.textInput.focus();
+}
 
 function setSidebarOpen(open) {
   dom.sidebar.classList.toggle('open', open);
@@ -231,9 +347,12 @@ function autoResizeTextarea() {
 function updateInputStats() {
   const text = dom.textInput.value;
   const trimmed = text.trim();
-  const words = trimmed ? trimmed.split(/\s+/).length : 0;
-  const approxPages = Math.max(1, Math.ceil(words / 185));
-  dom.textStats.textContent = `${words} word${words === 1 ? '' : 's'} · ~${approxPages} page${approxPages === 1 ? '' : 's'}`;
+  const imgCount = extractReferencedImageIds(text).length;
+  const textWithoutImgTags = text.replace(/\[image-diagram:[^\]]+\]/gi, '').trim();
+  const words = textWithoutImgTags ? textWithoutImgTags.split(/\s+/).length : 0;
+  const approxPages = Math.max(1, Math.ceil((words + imgCount * 65) / 185));
+  const picPart = imgCount > 0 ? ` · ${imgCount} picture${imgCount === 1 ? '' : 's'}` : '';
+  dom.textStats.textContent = `${words} word${words === 1 ? '' : 's'}${picPart} · ~${approxPages} page${approxPages === 1 ? '' : 's'}`;
   dom.clearInputBtn.hidden = text.length === 0;
   dom.generateBtn.disabled = state.isGenerating || trimmed.length === 0;
 }
@@ -275,6 +394,25 @@ function createTurnElements(text, configSnapshot) {
   userPara.textContent = text;
   bubble.appendChild(userPara);
 
+  // Show miniature thumbnails if user attached direct pictures in this turn
+  const refIds = extractReferencedImageIds(text);
+  const turnEntries = refIds
+    .map((id) => configSnapshot.imageRegistry?.get(id))
+    .filter(Boolean);
+  if (turnEntries.length > 0) {
+    const thumbRow = document.createElement('div');
+    thumbRow.className = 'user-attachments';
+    for (const entry of turnEntries) {
+      const im = document.createElement('img');
+      im.className = 'user-attachment-thumb';
+      im.src = entry.previewUrl;
+      im.alt = entry.name;
+      im.title = `${entry.name} (${entry.mode === 'trace' ? 'Detailed Trace' : 'Outline Sketch'})`;
+      thumbRow.appendChild(im);
+    }
+    bubble.appendChild(thumbRow);
+  }
+
   const bubbleActions = document.createElement('div');
   bubbleActions.className = 'user-bubble-actions';
 
@@ -305,8 +443,14 @@ function createTurnElements(text, configSnapshot) {
   reuseBtn.textContent = 'Edit in box';
   reuseBtn.addEventListener('click', () => {
     dom.textInput.value = text;
+    if (configSnapshot.imageRegistry) {
+      for (const [id, entry] of configSnapshot.imageRegistry.entries()) {
+        imageRegistry.set(id, { ...entry });
+      }
+    }
     autoResizeTextarea();
     updateInputStats();
+    renderAttachmentStrip();
     dom.textInput.focus();
   });
   btnGroup.appendChild(reuseBtn);
@@ -491,6 +635,12 @@ async function handleGenerate(rawText) {
     dom.welcomeView.hidden = true;
   }
 
+  const turnRegistry = new Map();
+  for (const id of extractReferencedImageIds(rawText)) {
+    const entry = imageRegistry.get(id);
+    if (entry) turnRegistry.set(id, { ...entry });
+  }
+
   const configSnapshot = {
     presetId: state.presetId,
     paperId: state.paperId,
@@ -501,6 +651,7 @@ async function handleGenerate(rawText) {
     backGhosting: state.backGhosting,
     showHeaderMarks: state.showHeaderMarks,
     showPageNumbers: state.showPageNumbers,
+    imageRegistry: turnRegistry,
     seed: Math.floor(Math.random() * 0xffffffff),
   };
 
@@ -510,6 +661,7 @@ async function handleGenerate(rawText) {
 
   dom.textInput.value = '';
   autoResizeTextarea();
+  renderAttachmentStrip();
 
   try {
     await renderIntoTurn(rawText, turnHandle);
@@ -568,6 +720,60 @@ function init() {
   dom.textInput.addEventListener('input', () => {
     autoResizeTextarea();
     updateInputStats();
+    renderAttachmentStrip();
+  });
+
+  dom.textInput.addEventListener('paste', (e) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const imgFiles = [];
+    for (const item of items) {
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        const f = item.getAsFile();
+        if (f) imgFiles.push(f);
+      }
+    }
+    if (imgFiles.length > 0) {
+      e.preventDefault();
+      attachPictureFiles(imgFiles);
+    }
+  });
+
+  dom.chatForm.addEventListener('dragover', (e) => {
+    if (e.dataTransfer?.types?.includes('Files')) {
+      e.preventDefault();
+      dom.chatForm.classList.add('drag-over');
+    }
+  });
+
+  dom.chatForm.addEventListener('dragleave', () => {
+    dom.chatForm.classList.remove('drag-over');
+  });
+
+  dom.chatForm.addEventListener('drop', (e) => {
+    dom.chatForm.classList.remove('drag-over');
+    if (e.dataTransfer?.files?.length) {
+      const hasImages = Array.from(e.dataTransfer.files).some((f) => f.type.startsWith('image/'));
+      if (hasImages) {
+        e.preventDefault();
+        attachPictureFiles(e.dataTransfer.files);
+      }
+    }
+  });
+
+  dom.addPictureBtn.addEventListener('click', () => {
+    dom.pictureFileInput.click();
+  });
+
+  dom.panelUploadPictureBtn.addEventListener('click', () => {
+    dom.pictureFileInput.click();
+  });
+
+  dom.pictureFileInput.addEventListener('change', (e) => {
+    if (e.target.files?.length) {
+      attachPictureFiles(e.target.files);
+      e.target.value = '';
+    }
   });
 
   dom.textInput.addEventListener('keydown', (e) => {
@@ -583,6 +789,7 @@ function init() {
     dom.textInput.value = '';
     autoResizeTextarea();
     updateInputStats();
+    renderAttachmentStrip();
     dom.textInput.focus();
   });
 
@@ -614,19 +821,9 @@ function init() {
   dom.insertDiagramBtn.addEventListener('click', () => {
     const rawDiag = dom.diagramEditor.value.trim();
     if (!rawDiag) return;
-    const blockText = `[diagram]\n${rawDiag}\n[/diagram]`;
-    const el = dom.textInput;
-    const start = el.selectionStart ?? el.value.length;
-    const end = el.selectionEnd ?? el.value.length;
-    const before = el.value.slice(0, start);
-    const after = el.value.slice(end);
-    const prefixNewline = before && !before.endsWith('\n\n') ? (before.endsWith('\n') ? '\n' : '\n\n') : '';
-    const suffixNewline = after && !after.startsWith('\n\n') ? (after.startsWith('\n') ? '\n' : '\n\n') : '';
-    el.value = `${before}${prefixNewline}${blockText}${suffixNewline}${after}`;
+    insertBlockAtCursor(dom.textInput, `[diagram]\n${rawDiag}\n[/diagram]`);
     dom.diagramPanel.hidden = true;
-    autoResizeTextarea();
-    updateInputStats();
-    el.focus();
+    dom.textInput.focus();
   });
 
   // Sample cards

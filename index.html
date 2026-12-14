@@ -210,16 +210,21 @@
 
           <div class="diagram-panel-footer">
             <span class="diagram-syntax-hint">Shapes: <code>[Box]</code> · <code>&lt;Diamond&gt;</code> · <code>/Input-Output/</code> · <code>(Oval)</code> · <code>-&gt; Arrow</code></span>
-            <button id="insert-diagram-btn" class="generate-btn" type="button">Insert into Page Text</button>
+            <div class="composer-buttons">
+              <button id="panel-upload-picture-btn" class="secondary-btn" type="button">Upload Picture Instead</button>
+              <button id="insert-diagram-btn" class="generate-btn" type="button">Insert into Page Text</button>
+            </div>
           </div>
         </div>
 
         <form id="chat-form" class="composer-box">
+          <div id="attachment-strip" class="attachment-strip" hidden></div>
+          <input id="picture-file-input" type="file" accept="image/*" multiple hidden />
           <textarea
             id="text-input"
             class="composer-textarea"
             rows="3"
-            placeholder="Paste or type your text here (supports # headings, :- subheadings, (*) bullets, and [diagram] blocks)..."
+            placeholder="Paste text, drop/paste a diagram picture, or use # headings, :- subheadings, (*) bullets, [diagram]..."
             aria-label="Text to convert into handwriting"
           ></textarea>
           <div class="composer-footer">
@@ -228,6 +233,7 @@
               <span class="shortcut-hint">Enter to generate · Shift+Enter for new line</span>
             </div>
             <div class="composer-buttons">
+              <button id="add-picture-btn" class="secondary-btn" type="button" title="Upload or paste a picture to convert into a hand-drawn diagram">+ Picture</button>
               <button id="open-diagram-btn" class="secondary-btn" type="button">+ Diagram</button>
               <button id="clear-input-btn" class="ghost-btn" type="button" hidden>Clear</button>
               <button id="generate-btn" class="generate-btn" type="submit">
