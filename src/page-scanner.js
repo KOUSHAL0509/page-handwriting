@@ -1,169 +1,15 @@
-/**
- * Scans photos, screenshots, and PDF pages to separate prose text (via OCR or
- * PDF text layers) from graphical diagram regions, returning ordered text +
- * cropped diagram canvases ready for hand-drawn ink conversion.
- */
-
-let tesseractWorkerPromise = null;
-
-async function getOcrWorker(onProgress = null) {
-  if (!tesseractWorkerPromise) {
-    tesseractWorkerPromise = (async () => {
-      const mod = await import('../assets/vendor/tesseract.esm.min.js');
-      const Tesseract = mod.default || mod;
-      const worker = await Tesseract.createWorker('eng', 1, {
-        logger: (info) => {
-          if (onProgress && info?.status) {
-            const pct = typeof info.progress === 'number' ? ` (${Math.round(info.progress * 100)}%)` : '';
-            onProgress(`OCR: ${info.status}${pct}`);
-          }
-        },
-      });
-      return worker;
-    })().catch((err) => {
-      tesseractWorkerPromise = null;
-      throw err;
-    });
-  }
-  return tesseractWorkerPromise;
-}
-
-function sourceToCanvas(imageOrCanvas) {
-  if (imageOrCanvas instanceof HTMLCanvasElement) {
-    return imageOrCanvas;
-  }
-  const w = imageOrCanvas.naturalWidth || imageOrCanvas.width;
-  const h = imageOrCanvas.naturalHeight || imageOrCanvas.height;
-  const c = document.createElement('canvas');
-  c.width = Math.max(1, w);
-  c.height = Math.max(1, h);
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, c.width, c.height);
-  ctx.drawImage(imageOrCanvas, 0, 0, c.width, c.height);
-  return c;
-}
+import {
+  buildAnnotatedAnalysisCanvas,
+  cleanAndClassifyOcrLine,
+  preprocessForOcr,
+  runOcrRecognition,
+  sourceToCanvas,
+} from './ocr-analyzer.js';
 
 /**
- * Builds an adaptive foreground binary mask and a cleaned high-contrast grayscale
- * canvas for reliable OCR even on unevenly lit phone photos.
+ * Separates prose text (via OCR or PDF text layers) from graphical diagram
+ * regions on photos, screenshots, and PDF pages.
  */
-function buildAdaptiveMaskAndOcrCanvas(sourceCanvas, maxWorkWidth = 1000) {
-  const origW = sourceCanvas.width;
-  const origH = sourceCanvas.height;
-  const scale = origW > maxWorkWidth ? maxWorkWidth / origW : 1;
-  const w = Math.max(32, Math.round(origW * scale));
-  const h = Math.max(32, Math.round(origH * scale));
-
-  const workCanvas = document.createElement('canvas');
-  workCanvas.width = w;
-  workCanvas.height = h;
-  const wCtx = workCanvas.getContext('2d', { willReadFrequently: true });
-  wCtx.fillStyle = '#ffffff';
-  wCtx.fillRect(0, 0, w, h);
-  wCtx.drawImage(sourceCanvas, 0, 0, w, h);
-
-  const imgData = wCtx.getImageData(0, 0, w, h);
-  const data = imgData.data;
-  const nPixels = w * h;
-  const lum = new Float32Array(nPixels);
-
-  let borderSum = 0;
-  let borderCount = 0;
-  const band = Math.max(4, Math.floor(Math.min(w, h) * 0.05));
-
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const idx = y * w + x;
-      const p = idx * 4;
-      const l = 0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2];
-      lum[idx] = l;
-      if (x < band || x >= w - band || y < band || y >= h - band) {
-        borderSum += l;
-        borderCount++;
-      }
-    }
-  }
-
-  // Invert if dark-mode screenshot
-  if (borderCount > 0 && borderSum / borderCount < 115) {
-    for (let i = 0; i < nPixels; i++) {
-      lum[i] = 255 - lum[i];
-    }
-  }
-
-  // Integral image for local background estimation
-  const stride = w + 1;
-  const sat = new Float64Array((w + 1) * (h + 1));
-  for (let y = 1; y <= h; y++) {
-    let rowSum = 0;
-    const rowOff = y * stride;
-    const prevOff = (y - 1) * stride;
-    const lumOff = (y - 1) * w;
-    for (let x = 1; x <= w; x++) {
-      rowSum += lum[lumOff + (x - 1)];
-      sat[rowOff + x] = sat[prevOff + x] + rowSum;
-    }
-  }
-
-  const radius = Math.max(12, Math.min(26, Math.round(Math.min(w, h) * 0.03)));
-  const bin = new Uint8Array(nPixels);
-
-  const ocrCanvas = document.createElement('canvas');
-  ocrCanvas.width = w;
-  ocrCanvas.height = h;
-  const ocrCtx = ocrCanvas.getContext('2d');
-  const ocrImg = ocrCtx.createImageData(w, h);
-  const ocrData = ocrImg.data;
-
-  for (let y = 1; y < h - 1; y++) {
-    const y0 = Math.max(0, y - radius);
-    const y1 = Math.min(h - 1, y + radius);
-    const boxH = y1 - y0 + 1;
-
-    for (let x = 1; x < w - 1; x++) {
-      const x0 = Math.max(0, x - radius);
-      const x1 = Math.min(w - 1, x + radius);
-      const area = (x1 - x0 + 1) * boxH;
-
-      const localSum =
-        sat[(y1 + 1) * stride + (x1 + 1)] -
-        sat[y0 * stride + (x1 + 1)] -
-        sat[(y1 + 1) * stride + x0] +
-        sat[y0 * stride + x0];
-      const localMean = localSum / area;
-      const idx = y * w + x;
-      const center = lum[idx];
-      const darkness = localMean - center;
-
-      const tl = lum[(y - 1) * w + (x - 1)];
-      const tc = lum[(y - 1) * w + x];
-      const tr = lum[(y - 1) * w + (x + 1)];
-      const ml = lum[y * w + (x - 1)];
-      const mr = lum[y * w + (x + 1)];
-      const bl = lum[(y + 1) * w + (x - 1)];
-      const bc = lum[(y + 1) * w + x];
-      const br = lum[(y + 1) * w + (x + 1)];
-      const gx = -tl - 2 * ml - bl + tr + 2 * mr + br;
-      const gy = -tl - 2 * tc - tr + bl + 2 * bc + br;
-      const edge = Math.hypot(gx, gy) * 0.25;
-
-      const isForeground = (darkness > 16 && localMean > 75) || edge > 24;
-      bin[idx] = isForeground ? 1 : 0;
-
-      // Clean white-paper / dark-ink contrast for OCR
-      const enhanced = darkness > 6 ? Math.max(0, Math.round(255 - darkness * 4.5)) : 255;
-      const p = idx * 4;
-      ocrData[p] = enhanced;
-      ocrData[p + 1] = enhanced;
-      ocrData[p + 2] = enhanced;
-      ocrData[p + 3] = 255;
-    }
-  }
-
-  ocrCtx.putImageData(ocrImg, 0, 0);
-  return { bin, w, h, scale, ocrCanvas };
-}
 
 function mergeOverlappingBoxes(boxes, padX = 28, padY = 20) {
   let list = boxes.map((b) => ({ ...b }));
@@ -206,13 +52,7 @@ function mergeOverlappingBoxes(boxes, padX = 28, padY = 20) {
   return list;
 }
 
-/**
- * Finds connected graphic diagram bounding boxes.
- * When textExclusionBoxes is supplied (PDF.js text runs), text is masked out first
- * and a 4x4 grid catches dashed arrows/shapes; otherwise pixel components isolate
- * non-text graphic shapes larger than individual characters.
- */
-function findDiagramBoxes(bin, w, h, textExclusionBoxes = null) {
+export function findDiagramBoxes(bin, w, h, textExclusionBoxes = null) {
   if (textExclusionBoxes) {
     const cleanBin = new Uint8Array(bin);
     for (const tb of textExclusionBoxes) {
@@ -301,8 +141,7 @@ function findDiagramBoxes(bin, w, h, textExclusionBoxes = null) {
     }));
   }
 
-  // Photo / Scanned page: pixel-level connected components detect graphic shapes
-  // larger than individual text letters while ignoring thin horizontal underlines.
+  // Pixel-level connected components isolate non-text graphic shapes larger than characters.
   const visited = new Uint8Array(w * h);
   const stack = new Int32Array(w * h);
   const seedBoxes = [];
@@ -348,8 +187,6 @@ function findDiagramBoxes(bin, w, h, textExclusionBoxes = null) {
     const bh = maxY - minY + 1;
     const isFlatUnderline = bh <= 16 && bw / Math.max(1, bh) > 6.5;
     const isGraphicShape = bh >= 50 || (bw >= 105 && bh >= 34);
-
-    // Exclude giant full-page border frames covering > 88% of both width and height
     const isPageBorder = bw > w * 0.88 && bh > h * 0.88;
 
     if (!isFlatUnderline && !isPageBorder && isGraphicShape && count >= 75) {
@@ -394,65 +231,95 @@ function cropOriginalRegion(sourceCanvas, boxInWork, workScale) {
 }
 
 /**
- * Runs OCR + graphic segmentation on a photo/screenshot/scanned page.
- * Returns { blocks: Array<{ y, type: 'text'|'diagram', text?, diagram? }> }.
+ * Full Image-to-Text + Diagram Analyzer returning structured blocks,
+ * confidence metrics, and visual inspection canvases.
  */
-export async function scanPhotoWithOcrAndDiagrams(imageOrCanvas, onProgress = null) {
+export async function analyzePhotoFull(imageOrCanvas, options = {}) {
+  const startedAt = performance.now();
+  const {
+    preset = 'auto',
+    detectDiagrams = true,
+    onProgress = null,
+  } = options;
+
   const sourceCanvas = sourceToCanvas(imageOrCanvas);
-  const { bin, w, h, scale, ocrCanvas } = buildAdaptiveMaskAndOcrCanvas(sourceCanvas, 1050);
+  const { bin, w, h, scale, ocrCanvas } = preprocessForOcr(sourceCanvas, {
+    maxWorkWidth: 1100,
+    minWorkWidthForOcr: 800,
+    preset,
+  });
 
-  if (onProgress) onProgress('Detecting diagram regions...');
-  const diagramBoxes = findDiagramBoxes(bin, w, h, null);
+  let diagramBoxes = [];
+  if (detectDiagrams) {
+    if (onProgress) onProgress('Detecting diagram regions...');
+    diagramBoxes = findDiagramBoxes(bin, w, h, null);
+  }
 
-  if (onProgress) onProgress('Initializing OCR engine...');
-  const worker = await getOcrWorker(onProgress);
+  const data = await runOcrRecognition(ocrCanvas, onProgress);
+  const rawLines = data.lines || [];
 
-  if (onProgress) onProgress('Scanning text from image...');
-  const result = await worker.recognize(ocrCanvas);
-  const ocrLines = result?.data?.lines || [];
+  const heights = rawLines
+    .map((l) => (l.bbox ? l.bbox.y1 - l.bbox.y0 : 0))
+    .filter((v) => v > 6)
+    .sort((a, b) => a - b);
+  const medianH = heights.length ? heights[Math.floor(heights.length / 2)] : 18;
 
-  // Keep only OCR lines outside diagram bounding boxes
   const proseLines = [];
-  for (const ln of ocrLines) {
-    const rawText = (ln.text || '').replace(/\s+/g, ' ').trim();
-    if (!rawText || !/[a-zA-Z0-9]/.test(rawText)) continue;
-    if (typeof ln.confidence === 'number' && ln.confidence < 26 && rawText.length < 4) continue;
+  const keptOcrLineRecords = [];
+  let confSum = 0;
+  let confCount = 0;
+  let detectedHeadings = 0;
+  let detectedBullets = 0;
 
+  for (let i = 0; i < rawLines.length; i++) {
+    const ln = rawLines[i];
     const bbox = ln.bbox || { x0: 0, y0: 0, x1: 0, y1: 0 };
     const cx = (bbox.x0 + bbox.x1) * 0.5;
     const cy = (bbox.y0 + bbox.y1) * 0.5;
-    const insideDiagram = diagramBoxes.some((db) => pointInsideBox(cx, cy, db, 8));
-    if (insideDiagram) continue;
 
+    if (diagramBoxes.some((db) => pointInsideBox(cx, cy, db, 8))) {
+      continue;
+    }
+
+    const lh = Math.max(10, bbox.y1 - bbox.y0);
+    const cleaned = cleanAndClassifyOcrLine(ln.text, lh, medianH, i);
+    if (!cleaned) continue;
+    if (typeof ln.confidence === 'number' && ln.confidence < 26 && cleaned.text.length < 4) {
+      continue;
+    }
+
+    if (typeof ln.confidence === 'number') {
+      confSum += ln.confidence;
+      confCount++;
+    }
+    if (cleaned.kind === 'heading') detectedHeadings++;
+    if (cleaned.kind === 'bullet') detectedBullets++;
+
+    keptOcrLineRecords.push({ bbox, confidence: ln.confidence, text: cleaned.text });
     proseLines.push({
       y: bbox.y0,
       yEnd: bbox.y1,
-      h: Math.max(10, bbox.y1 - bbox.y0),
-      text: rawText,
+      h: lh,
+      text: cleaned.text,
     });
   }
 
   proseLines.sort((a, b) => a.y - b.y);
-
-  // Convert each diagram box into a cropped canvas entry
   const sortedDiagrams = [...diagramBoxes].sort((a, b) => a.y0 - b.y0);
-  const items = [];
+  const blocks = [];
 
   for (let i = 0; i < proseLines.length; i++) {
     const ln = proseLines[i];
-    if (i > 0) {
-      const gap = ln.y - proseLines[i - 1].yEnd;
-      if (gap > ln.h * 1.35) {
-        items.push({ y: proseLines[i - 1].yEnd + 2, type: 'blank' });
-      }
+    if (i > 0 && ln.y - proseLines[i - 1].yEnd > ln.h * 1.35) {
+      blocks.push({ y: proseLines[i - 1].yEnd + 2, type: 'blank' });
     }
-    items.push({ y: ln.y, type: 'text', text: ln.text });
+    blocks.push({ y: ln.y, type: 'text', text: ln.text });
   }
 
   for (let dIdx = 0; dIdx < sortedDiagrams.length; dIdx++) {
     const db = sortedDiagrams[dIdx];
     const cropped = cropOriginalRegion(sourceCanvas, db, scale);
-    items.push({
+    blocks.push({
       y: (db.y0 + db.y1) * 0.5,
       type: 'diagram',
       diagram: {
@@ -466,8 +333,40 @@ export async function scanPhotoWithOcrAndDiagrams(imageOrCanvas, onProgress = nu
     });
   }
 
-  items.sort((a, b) => a.y - b.y);
-  return items;
+  blocks.sort((a, b) => a.y - b.y);
+
+  const annotatedCanvas = buildAnnotatedAnalysisCanvas(
+    sourceCanvas,
+    scale,
+    keptOcrLineRecords,
+    sortedDiagrams
+  );
+
+  const proseOnlyText = proseLines.map((l) => l.text).join('\n');
+  const wordCount = proseOnlyText ? proseOnlyText.split(/\s+/).filter(Boolean).length : 0;
+
+  return {
+    blocks,
+    sourceCanvas,
+    ocrCanvas,
+    annotatedCanvas,
+    stats: {
+      wordCount,
+      lineCount: proseLines.length,
+      meanConfidence: confCount > 0 ? Math.round(confSum / confCount) : Math.round(data.confidence ?? 0),
+      detectedHeadings,
+      detectedBullets,
+      diagramCount: sortedDiagrams.length,
+      imageWidth: sourceCanvas.width,
+      imageHeight: sourceCanvas.height,
+      processingMs: Math.round(performance.now() - startedAt),
+    },
+  };
+}
+
+export async function scanPhotoWithOcrAndDiagrams(imageOrCanvas, onProgress = null) {
+  const analysis = await analyzePhotoFull(imageOrCanvas, { onProgress });
+  return analysis.blocks;
 }
 
 /**
@@ -489,15 +388,17 @@ export async function extractPdfPageMixedContent(pdfjs, pdfPage, pageNum, onProg
   const rawItems = (content.items || []).filter((it) => typeof it.str === 'string' && it.str.trim().length > 0);
   const totalChars = rawItems.reduce((sum, it) => sum + it.str.trim().length, 0);
 
-  // Scanned / image-only PDF page -> use OCR + diagram scanner
   if (totalChars < 12) {
     if (onProgress) onProgress(`Scanning page ${pageNum} with OCR...`);
     return scanPhotoWithOcrAndDiagrams(pageCanvas, onProgress);
   }
 
-  const { bin, w, h, scale } = buildAdaptiveMaskAndOcrCanvas(pageCanvas, 1050);
+  const { bin, w, h, scale } = preprocessForOcr(pageCanvas, {
+    maxWorkWidth: 1050,
+    minWorkWidthForOcr: 1,
+    preset: 'screenshot',
+  });
 
-  // Map PDF text runs to working coordinates for masking out prose before graphic detection
   const textRuns = rawItems.map((it) => {
     const tx = pdfjs.Util.transform(viewport.transform, it.transform);
     const x = tx[4] * scale;
@@ -517,13 +418,10 @@ export async function extractPdfPageMixedContent(pdfjs, pdfPage, pageNum, onProg
   });
 
   const diagramBoxes = findDiagramBoxes(bin, w, h, textRuns);
-
-  // Exclude text runs located inside detected diagram boxes so labels stay inside diagrams
   const proseRuns = textRuns.filter(
     (tr) => !diagramBoxes.some((db) => pointInsideBox(tr.cx, tr.cy, db, 6))
   );
 
-  // Group remaining prose runs into lines
   proseRuns.sort((a, b) => {
     const dy = a.y0 - b.y0;
     if (Math.abs(dy) > Math.max(a.h, b.h) * 0.45) return dy;

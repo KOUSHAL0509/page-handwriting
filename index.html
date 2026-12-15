@@ -172,6 +172,9 @@
           <span id="active-config-pill" class="config-pill">Student Notebook · Unruled Notebook · Ballpoint Navy</span>
         </div>
         <div class="topbar-right">
+          <button id="open-ocr-btn" class="secondary-btn ocr-topbar-btn" type="button" title="Analyze an image with OCR and extract text + diagrams">
+            OCR Analyzer
+          </button>
           <button id="mobile-style-btn" class="secondary-btn mobile-only" type="button">Styles</button>
         </div>
       </header>
@@ -274,6 +277,77 @@
         </form>
       </div>
     </main>
+  </div>
+
+  <!-- Image-to-Text Analyzer & OCR Studio Modal -->
+  <div id="ocr-modal" class="ocr-modal" hidden role="dialog" aria-modal="true" aria-label="Image-to-Text Analyzer and OCR">
+    <div class="ocr-dialog">
+      <div class="ocr-header">
+        <div>
+          <h2 class="ocr-title">Image-to-Text Analyzer &amp; OCR</h2>
+          <p class="ocr-subtitle">Scan notes, textbook photos, or screenshots into structured text + diagram regions</p>
+        </div>
+        <button id="close-ocr-btn" class="icon-btn" type="button" aria-label="Close OCR Analyzer">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M18 6 6 18M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="ocr-toolbar">
+        <input id="ocr-file-input" type="file" accept="image/*" hidden />
+        <button id="ocr-browse-btn" class="secondary-btn" type="button">Choose Image</button>
+        <label class="ocr-inline-field">
+          <span>Preprocess:</span>
+          <select id="ocr-preset-select" class="ocr-select">
+            <option value="auto" selected>Auto Detect</option>
+            <option value="photo">Shadowed Photo</option>
+            <option value="screenshot">Clean Screenshot</option>
+            <option value="high-contrast">High Contrast</option>
+          </select>
+        </label>
+        <label class="ocr-check-label">
+          <input id="ocr-detect-diagrams" type="checkbox" checked />
+          <span>Detect Diagrams</span>
+        </label>
+        <button id="ocr-reanalyze-btn" class="secondary-btn" type="button" disabled>Re-Analyze</button>
+        <span id="ocr-status" class="ocr-status">Upload, drop, or paste (Ctrl+V) an image to scan.</span>
+      </div>
+
+      <div class="ocr-body">
+        <div class="ocr-visual-col">
+          <div id="ocr-view-tabs" class="ocr-view-tabs">
+            <button type="button" class="tweak-chip active" data-ocr-view="annotated">Detected Regions</button>
+            <button type="button" class="tweak-chip" data-ocr-view="ocr">OCR Contrast</button>
+            <button type="button" class="tweak-chip" data-ocr-view="source">Original</button>
+          </div>
+          <div id="ocr-stage" class="ocr-stage">
+            <div id="ocr-empty-drop" class="ocr-empty-drop">
+              <p class="ocr-empty-title">Drop an image here, click Choose Image, or press Ctrl+V</p>
+              <p class="ocr-empty-sub">Green boxes = recognized text · Dashed blue boxes = extracted diagrams</p>
+            </div>
+            <img id="ocr-preview-img" class="ocr-preview-img" alt="Analyzed image preview" hidden />
+          </div>
+          <div id="ocr-metrics" class="ocr-metrics" hidden></div>
+        </div>
+
+        <div class="ocr-text-col">
+          <div class="ocr-text-header">
+            <span class="control-label">Extracted Text (Editable)</span>
+            <button id="ocr-copy-btn" class="inline-link-btn" type="button" hidden>Copy Text</button>
+          </div>
+          <textarea
+            id="ocr-output-text"
+            class="ocr-output-text"
+            placeholder="Analyzed text, headings, bullets, and [image-diagram:...] tags will appear here so you can review or edit before generating handwriting..."
+          ></textarea>
+          <div class="ocr-footer">
+            <button id="ocr-load-chat-btn" class="secondary-btn" type="button" disabled>Load into Chat</button>
+            <button id="ocr-generate-btn" class="generate-btn" type="button" disabled>Generate Handwriting</button>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- Full-Resolution Page Lightbox Modal -->

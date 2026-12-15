@@ -11,7 +11,7 @@ import {
 } from './pdf-exporter.js';
 import { loadImageFile } from './image-sketch.js';
 import { importDocumentFile, isSupportedDocumentFile } from './file-importer.js';
-import { assembleScannedContent, scanPhotoWithOcrAndDiagrams } from './page-scanner.js';
+import { assembleScannedContent, analyzePhotoFull, scanPhotoWithOcrAndDiagrams } from './page-scanner.js';
 
 const DIAGRAM_TEMPLATES = {
   ipo: `/Input/ -> <set of rules to obtain the expected output from the given input> -> /Output/`,
@@ -139,6 +139,24 @@ const dom = {
   insertDiagramBtn: document.getElementById('insert-diagram-btn'),
   clearInputBtn: document.getElementById('clear-input-btn'),
   generateBtn: document.getElementById('generate-btn'),
+  openOcrBtn: document.getElementById('open-ocr-btn'),
+  ocrModal: document.getElementById('ocr-modal'),
+  closeOcrBtn: document.getElementById('close-ocr-btn'),
+  ocrFileInput: document.getElementById('ocr-file-input'),
+  ocrBrowseBtn: document.getElementById('ocr-browse-btn'),
+  ocrPresetSelect: document.getElementById('ocr-preset-select'),
+  ocrDetectDiagrams: document.getElementById('ocr-detect-diagrams'),
+  ocrReanalyzeBtn: document.getElementById('ocr-reanalyze-btn'),
+  ocrStatus: document.getElementById('ocr-status'),
+  ocrViewTabs: document.getElementById('ocr-view-tabs'),
+  ocrStage: document.getElementById('ocr-stage'),
+  ocrEmptyDrop: document.getElementById('ocr-empty-drop'),
+  ocrPreviewImg: document.getElementById('ocr-preview-img'),
+  ocrMetrics: document.getElementById('ocr-metrics'),
+  ocrCopyBtn: document.getElementById('ocr-copy-btn'),
+  ocrOutputText: document.getElementById('ocr-output-text'),
+  ocrLoadChatBtn: document.getElementById('ocr-load-chat-btn'),
+  ocrGenerateBtn: document.getElementById('ocr-generate-btn'),
   lightbox: document.getElementById('lightbox'),
   lightboxImg: document.getElementById('lightbox-img'),
   lightboxLabel: document.getElementById('lightbox-page-label'),
@@ -466,6 +484,117 @@ async function attachPictureFiles(files) {
   }
   dom.diagramPanel.hidden = true;
   dom.textInput.focus();
+}
+
+let ocrState = {
+  loadedImage: null,
+  activeView: 'annotated',
+  previews: { annotated: '', ocr: '', source: '' },
+  diagrams: [],
+  isAnalyzing: false,
+};
+
+function updateOcrPreviewView() {
+  const src = ocrState.previews[ocrState.activeView] || ocrState.previews.source;
+  if (!src) {
+    dom.ocrPreviewImg.hidden = true;
+    dom.ocrEmptyDrop.hidden = false;
+    return;
+  }
+  dom.ocrEmptyDrop.hidden = true;
+  dom.ocrPreviewImg.hidden = false;
+  dom.ocrPreviewImg.src = src;
+}
+
+function renderOcrMetrics(stats) {
+  dom.ocrMetrics.innerHTML = '';
+  if (!stats) {
+    dom.ocrMetrics.hidden = true;
+    return;
+  }
+  const pills = [
+    `Confidence: ${stats.meanConfidence}%`,
+    `${stats.wordCount} words`,
+    `${stats.lineCount} lines`,
+    `${stats.detectedHeadings} headings`,
+    `${stats.detectedBullets} bullets`,
+    `${stats.diagramCount} diagrams`,
+    `${stats.processingMs} ms`,
+  ];
+  for (const txt of pills) {
+    const span = document.createElement('span');
+    span.className = 'ocr-metric-pill';
+    span.textContent = txt;
+    dom.ocrMetrics.appendChild(span);
+  }
+  dom.ocrMetrics.hidden = false;
+}
+
+async function runOcrStudioAnalysis() {
+  if (!ocrState.loadedImage || ocrState.isAnalyzing) return;
+  ocrState.isAnalyzing = true;
+  dom.ocrReanalyzeBtn.disabled = true;
+  dom.ocrLoadChatBtn.disabled = true;
+  dom.ocrGenerateBtn.disabled = true;
+  dom.ocrStatus.textContent = 'Starting OCR analysis...';
+
+  try {
+    const analysis = await analyzePhotoFull(ocrState.loadedImage.img, {
+      preset: dom.ocrPresetSelect.value,
+      detectDiagrams: dom.ocrDetectDiagrams.checked,
+      onProgress: (msg) => {
+        dom.ocrStatus.textContent = msg;
+      },
+    });
+
+    const assembled = assembleScannedContent(analysis.blocks, () => `img_${++imageCounter}`);
+    ocrState.diagrams = assembled.diagrams;
+    ocrState.previews = {
+      annotated: analysis.annotatedCanvas.toDataURL('image/png'),
+      ocr: analysis.ocrCanvas.toDataURL('image/png'),
+      source: analysis.sourceCanvas.toDataURL('image/png'),
+    };
+    updateOcrPreviewView();
+    renderOcrMetrics(analysis.stats);
+
+    dom.ocrOutputText.value = assembled.text;
+    const hasOutput = assembled.text.trim().length > 0;
+    dom.ocrCopyBtn.hidden = !hasOutput;
+    dom.ocrLoadChatBtn.disabled = !hasOutput;
+    dom.ocrGenerateBtn.disabled = !hasOutput;
+    dom.ocrStatus.textContent = hasOutput
+      ? `Done in ${analysis.stats.processingMs} ms (${analysis.stats.meanConfidence}% avg confidence)`
+      : 'No readable text or diagrams detected. Try switching Preprocess mode.';
+  } catch (err) {
+    dom.ocrStatus.textContent = err?.message || 'Failed to analyze image.';
+  } finally {
+    ocrState.isAnalyzing = false;
+    dom.ocrReanalyzeBtn.disabled = !ocrState.loadedImage;
+  }
+}
+
+async function loadImageIntoOcrModal(file) {
+  if (!file || !file.type || !file.type.startsWith('image/')) return;
+  try {
+    dom.ocrStatus.textContent = `Loading "${file.name || 'image'}"...`;
+    const loaded = await loadImageFile(file);
+    ocrState.loadedImage = loaded;
+    ocrState.previews = {
+      annotated: loaded.previewUrl,
+      ocr: loaded.previewUrl,
+      source: loaded.previewUrl,
+    };
+    updateOcrPreviewView();
+    await runOcrStudioAnalysis();
+  } catch (err) {
+    dom.ocrStatus.textContent = err?.message || 'Could not load image file.';
+  }
+}
+
+function commitOcrDiagramsToRegistry() {
+  for (const d of ocrState.diagrams) {
+    imageRegistry.set(d.id, { ...d });
+  }
 }
 
 function setSidebarOpen(open) {
@@ -1106,6 +1235,117 @@ function init() {
       }
       handleGenerate(text);
     });
+  });
+
+  // OCR Analyzer Modal controls
+  dom.openOcrBtn.addEventListener('click', () => {
+    dom.ocrModal.hidden = false;
+  });
+  dom.closeOcrBtn.addEventListener('click', () => {
+    dom.ocrModal.hidden = true;
+  });
+  dom.ocrModal.addEventListener('click', (e) => {
+    if (e.target === dom.ocrModal) {
+      dom.ocrModal.hidden = true;
+    }
+  });
+  dom.ocrBrowseBtn.addEventListener('click', () => {
+    dom.ocrFileInput.click();
+  });
+  dom.ocrStage.addEventListener('click', () => {
+    if (!ocrState.loadedImage) {
+      dom.ocrFileInput.click();
+    }
+  });
+  dom.ocrFileInput.addEventListener('change', (e) => {
+    if (e.target.files?.[0]) {
+      loadImageIntoOcrModal(e.target.files[0]);
+      e.target.value = '';
+    }
+  });
+  dom.ocrStage.addEventListener('dragover', (e) => {
+    if (e.dataTransfer?.types?.includes('Files')) {
+      e.preventDefault();
+      dom.ocrStage.classList.add('drag-over');
+    }
+  });
+  dom.ocrStage.addEventListener('dragleave', () => {
+    dom.ocrStage.classList.remove('drag-over');
+  });
+  dom.ocrStage.addEventListener('drop', (e) => {
+    dom.ocrStage.classList.remove('drag-over');
+    const file = Array.from(e.dataTransfer?.files || []).find((f) => f.type?.startsWith('image/'));
+    if (file) {
+      e.preventDefault();
+      loadImageIntoOcrModal(file);
+    }
+  });
+  dom.ocrReanalyzeBtn.addEventListener('click', () => {
+    runOcrStudioAnalysis();
+  });
+  dom.ocrPresetSelect.addEventListener('change', () => {
+    if (ocrState.loadedImage) runOcrStudioAnalysis();
+  });
+  dom.ocrDetectDiagrams.addEventListener('change', () => {
+    if (ocrState.loadedImage) runOcrStudioAnalysis();
+  });
+  dom.ocrViewTabs.querySelectorAll('[data-ocr-view]').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      dom.ocrViewTabs.querySelectorAll('[data-ocr-view]').forEach((t) => t.classList.remove('active'));
+      tab.classList.add('active');
+      ocrState.activeView = tab.getAttribute('data-ocr-view') || 'annotated';
+      updateOcrPreviewView();
+    });
+  });
+  dom.ocrOutputText.addEventListener('input', () => {
+    const hasText = dom.ocrOutputText.value.trim().length > 0;
+    dom.ocrCopyBtn.hidden = !hasText;
+    dom.ocrLoadChatBtn.disabled = !hasText;
+    dom.ocrGenerateBtn.disabled = !hasText;
+  });
+  dom.ocrCopyBtn.addEventListener('click', async () => {
+    const txt = dom.ocrOutputText.value;
+    if (!txt) return;
+    try {
+      await navigator.clipboard.writeText(txt);
+      dom.ocrCopyBtn.textContent = 'Copied!';
+      setTimeout(() => {
+        dom.ocrCopyBtn.textContent = 'Copy Text';
+      }, 1400);
+    } catch {
+      // Clipboard fallback ignored
+    }
+  });
+  dom.ocrLoadChatBtn.addEventListener('click', () => {
+    const txt = dom.ocrOutputText.value.trim();
+    if (!txt) return;
+    commitOcrDiagramsToRegistry();
+    insertBlockAtCursor(dom.textInput, txt);
+    dom.ocrModal.hidden = true;
+    dom.textInput.focus();
+  });
+  dom.ocrGenerateBtn.addEventListener('click', async () => {
+    const txt = dom.ocrOutputText.value.trim();
+    if (!txt) return;
+    commitOcrDiagramsToRegistry();
+    dom.ocrModal.hidden = true;
+    await handleGenerate(txt);
+  });
+  document.addEventListener('paste', (e) => {
+    if (dom.ocrModal.hidden) return;
+    const item = Array.from(e.clipboardData?.items || []).find(
+      (it) => it.kind === 'file' && it.type.startsWith('image/')
+    );
+    const file = item?.getAsFile();
+    if (file) {
+      e.preventDefault();
+      loadImageIntoOcrModal(file);
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (!dom.ocrModal.hidden && e.key === 'Escape') {
+      dom.ocrModal.hidden = true;
+    }
   });
 
   // Lightbox controls
