@@ -1163,6 +1163,12 @@ textarea {
   max-width: 140px;
 }
 
+.attachment-mode-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
 .attachment-mode-btn {
   border: none;
   background: var(--accent-soft);
@@ -1175,8 +1181,22 @@ textarea {
   width: fit-content;
 }
 
-.attachment-mode-btn:hover {
+.attachment-mode-btn:hover:not(:disabled) {
   background: rgba(34, 70, 166, 0.18);
+}
+
+.attachment-mode-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.attachment-scan-btn {
+  background: #ebe7dc;
+  color: var(--text-primary);
+}
+
+.attachment-scan-btn:hover:not(:disabled) {
+  background: #dfd9ca;
 }
 
 .attachment-remove-btn {

@@ -11,6 +11,7 @@ import {
 } from './pdf-exporter.js';
 import { loadImageFile } from './image-sketch.js';
 import { importDocumentFile, isSupportedDocumentFile } from './file-importer.js';
+import { assembleScannedContent, scanPhotoWithOcrAndDiagrams } from './page-scanner.js';
 
 const DIAGRAM_TEMPLATES = {
   ipo: `/Input/ -> <set of rules to obtain the expected output from the given input> -> /Output/`,
@@ -218,7 +219,11 @@ function renderFilesList() {
 
     const meta = document.createElement('div');
     meta.className = 'file-item-meta';
-    meta.textContent = `${item.wordCount} words · ~${item.approxPages} page${item.approxPages === 1 ? '' : 's'}`;
+    const diagPart =
+      item.diagrams && item.diagrams.length > 0
+        ? ` · ${item.diagrams.length} diagram${item.diagrams.length === 1 ? '' : 's'}`
+        : '';
+    meta.textContent = `${item.wordCount} words${diagPart} · ~${item.approxPages} page${item.approxPages === 1 ? '' : 's'}`;
 
     const actions = document.createElement('div');
     actions.className = 'file-item-actions';
@@ -228,6 +233,9 @@ function renderFilesList() {
     genBtn.className = 'file-mini-btn primary';
     genBtn.textContent = 'Generate';
     genBtn.addEventListener('click', async () => {
+      if (item.diagrams) {
+        for (const d of item.diagrams) imageRegistry.set(d.id, { ...d });
+      }
       setSidebarOpen(false);
       await handleGenerate(item.text);
     });
@@ -237,6 +245,9 @@ function renderFilesList() {
     loadBtn.className = 'file-mini-btn';
     loadBtn.textContent = 'Load in Chat';
     loadBtn.addEventListener('click', () => {
+      if (item.diagrams) {
+        for (const d of item.diagrams) imageRegistry.set(d.id, { ...d });
+      }
       dom.textInput.value = item.text;
       autoResizeTextarea();
       updateInputStats();
@@ -251,12 +262,19 @@ function renderFilesList() {
   }
 }
 
-async function handleUploadedFiles(fileList, { insertIntoComposer = false } = {}) {
+async function handleUploadedFiles(
+  fileList,
+  { insertIntoComposer = false, scanImagesAsDocs = true } = {}
+) {
   const all = Array.from(fileList || []);
   if (!all.length) return;
 
-  const images = all.filter((f) => f.type && f.type.startsWith('image/'));
-  const docs = all.filter((f) => !(f.type && f.type.startsWith('image/')));
+  const images = scanImagesAsDocs
+    ? []
+    : all.filter((f) => f.type && f.type.startsWith('image/'));
+  const docs = scanImagesAsDocs
+    ? all
+    : all.filter((f) => !(f.type && f.type.startsWith('image/')));
 
   if (images.length > 0) {
     await attachPictureFiles(images);
@@ -265,22 +283,36 @@ async function handleUploadedFiles(fileList, { insertIntoComposer = false } = {}
   for (const file of docs) {
     if (!isSupportedDocumentFile(file)) {
       setFilesStatus(
-        `Unsupported file "${file.name}". Use .txt, .md, .docx, .pdf, .csv, or code files.`,
+        `Unsupported file "${file.name}". Use .txt, .md, .docx, .pdf, photos, or code files.`,
         true
       );
       continue;
     }
 
-    setFilesStatus(`Reading "${file.name}"...`, false);
+    setFilesStatus(`Scanning "${file.name}"...`, false);
     try {
-      const parsed = await importDocumentFile(file);
+      const parsed = await importDocumentFile(file, {
+        allocateId: () => `img_${++imageCounter}`,
+        onProgress: (msg) => setFilesStatus(msg, false),
+      });
+
+      if (parsed.diagrams) {
+        for (const d of parsed.diagrams) {
+          imageRegistry.set(d.id, { ...d });
+        }
+      }
+
       const entry = {
         id: `doc_${++fileCounter}`,
         ...parsed,
       };
       importedFiles.unshift(entry);
       renderFilesList();
-      setFilesStatus(`Loaded "${parsed.name}" (${parsed.wordCount} words).`, false);
+      const diagSummary =
+        parsed.diagrams.length > 0
+          ? `, ${parsed.diagrams.length} diagram${parsed.diagrams.length === 1 ? '' : 's'}`
+          : '';
+      setFilesStatus(`Ready: "${parsed.name}" (${parsed.wordCount} words${diagSummary}).`, false);
 
       if (insertIntoComposer) {
         insertBlockAtCursor(dom.textInput, parsed.text);
@@ -342,17 +374,53 @@ function renderAttachmentStrip() {
     nameEl.className = 'attachment-name';
     nameEl.textContent = entry.name;
 
+    const modeRow = document.createElement('div');
+    modeRow.className = 'attachment-mode-row';
+
     const modeBtn = document.createElement('button');
     modeBtn.type = 'button';
     modeBtn.className = 'attachment-mode-btn';
     modeBtn.title = 'Click to switch between Outline Sketch and Detailed Trace';
-    modeBtn.textContent = entry.mode === 'trace' ? 'Mode: Detailed Trace' : 'Mode: Outline Sketch';
+    modeBtn.textContent = entry.mode === 'trace' ? 'Detailed Trace' : 'Outline Sketch';
     modeBtn.addEventListener('click', () => {
       entry.mode = entry.mode === 'trace' ? 'outline' : 'trace';
-      modeBtn.textContent = entry.mode === 'trace' ? 'Mode: Detailed Trace' : 'Mode: Outline Sketch';
+      modeBtn.textContent = entry.mode === 'trace' ? 'Detailed Trace' : 'Outline Sketch';
     });
 
-    meta.append(nameEl, modeBtn);
+    const scanBtn = document.createElement('button');
+    scanBtn.type = 'button';
+    scanBtn.className = 'attachment-mode-btn attachment-scan-btn';
+    scanBtn.title = 'Extract text via OCR and keep only diagram regions as hand-drawn sketches';
+    scanBtn.textContent = 'Scan Text + Diagrams';
+    scanBtn.addEventListener('click', async () => {
+      scanBtn.disabled = true;
+      scanBtn.textContent = 'Scanning...';
+      try {
+        const blocks = await scanPhotoWithOcrAndDiagrams(entry.img, (msg) => {
+          scanBtn.textContent = msg.slice(0, 26);
+        });
+        const assembled = assembleScannedContent(blocks, () => `img_${++imageCounter}`);
+        if (assembled.text) {
+          for (const d of assembled.diagrams) {
+            imageRegistry.set(d.id, { ...d });
+          }
+          const escapedId = entry.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const tagRegex = new RegExp(`\\[image-diagram:${escapedId}(?:\\s*\\|[^\\]]*)?\\]`, 'gi');
+          dom.textInput.value = dom.textInput.value.replace(tagRegex, assembled.text);
+          autoResizeTextarea();
+          updateInputStats();
+          renderAttachmentStrip();
+          return;
+        }
+      } catch {
+        // Restore button on OCR error
+      }
+      scanBtn.disabled = false;
+      scanBtn.textContent = 'Scan Text + Diagrams';
+    });
+
+    modeRow.append(modeBtn, scanBtn);
+    meta.append(nameEl, modeRow);
 
     const removeBtn = document.createElement('button');
     removeBtn.type = 'button';
@@ -898,7 +966,10 @@ function init() {
     dom.chatForm.classList.remove('drag-over');
     if (e.dataTransfer?.files?.length) {
       e.preventDefault();
-      handleUploadedFiles(e.dataTransfer.files, { insertIntoComposer: true });
+      handleUploadedFiles(e.dataTransfer.files, {
+        insertIntoComposer: true,
+        scanImagesAsDocs: false,
+      });
     }
   });
 
@@ -951,6 +1022,9 @@ function init() {
     setSidebarOpen(false);
     const snapshot = [...importedFiles].reverse();
     for (const item of snapshot) {
+      if (item.diagrams) {
+        for (const d of item.diagrams) imageRegistry.set(d.id, { ...d });
+      }
       await handleGenerate(item.text);
     }
   });

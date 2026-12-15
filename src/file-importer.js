@@ -1,6 +1,14 @@
+import { loadImageFile } from './image-sketch.js';
+import {
+  assembleScannedContent,
+  extractPdfPageMixedContent,
+  scanPhotoWithOcrAndDiagrams,
+} from './page-scanner.js';
+
 /**
  * Client-side file importer supporting plain text, Markdown, code/CSV,
- * Word (.docx via ZIP+XML), and PDF (.pdf via local PDF.js).
+ * Word (.docx with embedded diagrams), PDF (text + diagrams & scanned OCR),
+ * and direct photo/image scanning (OCR text + diagram regions).
  */
 
 const TEXT_EXTENSIONS = new Set([
@@ -8,6 +16,8 @@ const TEXT_EXTENSIONS = new Set([
   'py', 'js', 'mjs', 'ts', 'jsx', 'tsx', 'java', 'c', 'cpp', 'h',
   'html', 'htm', 'css', 'sql', 'xml', 'yaml', 'yml', 'ini', 'cfg', 'rtf',
 ]);
+
+const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif']);
 
 let pdfJsPromise = null;
 
@@ -29,6 +39,16 @@ function getExtension(filename) {
   return parts.length > 1 ? parts.pop() : '';
 }
 
+function getMimeFromFilename(name) {
+  const ext = getExtension(name);
+  if (ext === 'png') return 'image/png';
+  if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg';
+  if (ext === 'webp') return 'image/webp';
+  if (ext === 'gif') return 'image/gif';
+  if (ext === 'bmp') return 'image/bmp';
+  return 'image/png';
+}
+
 async function inflateRawBytes(compressedBytes) {
   if (typeof DecompressionStream === 'undefined') {
     throw new Error('This browser does not support DecompressionStream for .docx files.');
@@ -38,15 +58,11 @@ async function inflateRawBytes(compressedBytes) {
   return new Uint8Array(buf);
 }
 
-/**
- * Extracts readable paragraphs, headings, and bullet items from a .docx ArrayBuffer.
- */
-async function extractTextFromDocx(arrayBuffer) {
+async function readZipEntries(arrayBuffer, filterFn) {
   const bytes = new Uint8Array(arrayBuffer);
   const view = new DataView(arrayBuffer);
   const decoder = new TextDecoder('utf-8');
 
-  // Find End of Central Directory record (PK\x05\x06)
   let eocdPos = -1;
   const minScan = Math.max(0, bytes.length - 65557);
   for (let i = bytes.length - 22; i >= minScan; i--) {
@@ -61,7 +77,7 @@ async function extractTextFromDocx(arrayBuffer) {
 
   const entryCount = view.getUint16(eocdPos + 10, true);
   let cdOffset = view.getUint32(eocdPos + 16, true);
-  let docXmlBytes = null;
+  const entries = new Map();
 
   for (let i = 0; i < entryCount; i++) {
     if (cdOffset + 46 > bytes.length || view.getUint32(cdOffset, true) !== 0x02014b50) {
@@ -77,34 +93,80 @@ async function extractTextFromDocx(arrayBuffer) {
     const entryName = decoder.decode(bytes.subarray(cdOffset + 46, cdOffset + 46 + nameLen));
     cdOffset += 46 + nameLen + extraLen + commentLen;
 
-    if (entryName === 'word/document.xml') {
-      if (localOffset + 30 > bytes.length || view.getUint32(localOffset, true) !== 0x04034b50) {
-        throw new Error('Corrupted .docx document entry.');
-      }
-      const lhNameLen = view.getUint16(localOffset + 26, true);
-      const lhExtraLen = view.getUint16(localOffset + 28, true);
-      const dataStart = localOffset + 30 + lhNameLen + lhExtraLen;
-      const slice = bytes.subarray(dataStart, dataStart + compSize);
+    if (filterFn && !filterFn(entryName)) continue;
 
-      if (method === 0) {
-        docXmlBytes = slice;
-      } else if (method === 8) {
-        docXmlBytes = await inflateRawBytes(slice);
-      } else {
-        throw new Error(`Unsupported .docx compression method (${method}).`);
-      }
-      break;
+    if (localOffset + 30 > bytes.length || view.getUint32(localOffset, true) !== 0x04034b50) {
+      continue;
+    }
+    const lhNameLen = view.getUint16(localOffset + 26, true);
+    const lhExtraLen = view.getUint16(localOffset + 28, true);
+    const dataStart = localOffset + 30 + lhNameLen + lhExtraLen;
+    const slice = bytes.subarray(dataStart, dataStart + compSize);
+
+    if (method === 0) {
+      entries.set(entryName, slice);
+    } else if (method === 8) {
+      entries.set(entryName, await inflateRawBytes(slice));
     }
   }
 
+  return entries;
+}
+
+/**
+ * Extracts readable paragraphs, headings, bullets, AND embedded pictures/diagrams
+ * from a .docx file in exact document reading order.
+ */
+async function extractContentFromDocx(arrayBuffer, allocateId) {
+  const entries = await readZipEntries(
+    arrayBuffer,
+    (name) =>
+      name === 'word/document.xml' ||
+      name === 'word/_rels/document.xml.rels' ||
+      name.startsWith('word/media/')
+  );
+
+  const docXmlBytes = entries.get('word/document.xml');
   if (!docXmlBytes) {
     throw new Error('Could not find document body inside .docx file.');
   }
 
-  const xmlText = decoder.decode(docXmlBytes);
-  const xmlDoc = new DOMParser().parseFromString(xmlText, 'application/xml');
+  const decoder = new TextDecoder('utf-8');
+  const relMap = new Map();
+  const relsBytes = entries.get('word/_rels/document.xml.rels');
+  if (relsBytes) {
+    const relsDoc = new DOMParser().parseFromString(decoder.decode(relsBytes), 'application/xml');
+    const relNodes = relsDoc.getElementsByTagName('Relationship');
+    for (const rel of relNodes) {
+      const rId = rel.getAttribute('Id');
+      const target = rel.getAttribute('Target') || '';
+      if (rId && target) {
+        const normalized = target.startsWith('/') ? target.slice(1) : `word/${target.replace(/^\.\//, '')}`;
+        relMap.set(rId, normalized);
+      }
+    }
+  }
+
+  // Decode embedded media images upfront
+  const mediaLoaded = new Map();
+  for (const [path, bytes] of entries.entries()) {
+    if (!path.startsWith('word/media/')) continue;
+    const ext = getExtension(path);
+    if (!IMAGE_EXTENSIONS.has(ext)) continue;
+    try {
+      const blob = new File([bytes], path.split('/').pop() || 'diagram.png', {
+        type: getMimeFromFilename(path),
+      });
+      const loaded = await loadImageFile(blob);
+      mediaLoaded.set(path, loaded);
+    } catch {
+      // Skip unsupported image formats like WMF/EMF gracefully
+    }
+  }
+
+  const xmlDoc = new DOMParser().parseFromString(decoder.decode(docXmlBytes), 'application/xml');
   const paragraphs = xmlDoc.getElementsByTagNameNS('*', 'p');
-  const outputLines = [];
+  const blocks = [];
 
   for (const p of paragraphs) {
     let prefix = '';
@@ -122,6 +184,8 @@ async function extractTextFromDocx(arrayBuffer) {
     }
 
     let lineBuf = '';
+    const paragraphImages = [];
+
     const walkRuns = (node) => {
       for (const child of node.childNodes) {
         if (child.nodeType !== 1) continue;
@@ -132,6 +196,26 @@ async function extractTextFromDocx(arrayBuffer) {
           lineBuf += '  ';
         } else if (local === 'br' || local === 'cr') {
           lineBuf += '\n';
+        } else if (local === 'blip') {
+          const rId =
+            child.getAttribute('r:embed') ||
+            child.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'embed');
+          if (rId && relMap.has(rId)) {
+            const mediaPath = relMap.get(rId);
+            if (mediaLoaded.has(mediaPath)) {
+              paragraphImages.push(mediaLoaded.get(mediaPath));
+            }
+          }
+        } else if (local === 'imagedata') {
+          const rId =
+            child.getAttribute('r:id') ||
+            child.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
+          if (rId && relMap.has(rId)) {
+            const mediaPath = relMap.get(rId);
+            if (mediaLoaded.has(mediaPath)) {
+              paragraphImages.push(mediaLoaded.get(mediaPath));
+            }
+          }
         } else if (local !== 'pPr') {
           walkRuns(child);
         }
@@ -140,104 +224,53 @@ async function extractTextFromDocx(arrayBuffer) {
     walkRuns(p);
 
     const trimmed = lineBuf.trim();
-    if (!trimmed) {
-      if (outputLines.length > 0 && outputLines[outputLines.length - 1] !== '') {
-        outputLines.push('');
-      }
-    } else {
-      outputLines.push(`${prefix}${trimmed}`);
+    if (trimmed) {
+      blocks.push({ type: 'text', text: `${prefix}${trimmed}` });
+    } else if (paragraphImages.length === 0) {
+      blocks.push({ type: 'blank' });
+    }
+
+    for (const imgEntry of paragraphImages) {
+      blocks.push({
+        type: 'diagram',
+        diagram: {
+          name: imgEntry.name,
+          img: imgEntry.img,
+          width: imgEntry.width,
+          height: imgEntry.height,
+          previewUrl: imgEntry.previewUrl,
+          mode: 'outline',
+        },
+      });
     }
   }
 
-  return outputLines.join('\n').trim();
+  return assembleScannedContent(blocks, allocateId);
 }
 
 /**
- * Extracts line-structured text from a text-based PDF using local PDF.js.
+ * Extracts text AND diagrams from every page of a PDF (supports both digital
+ * vector/text PDFs and scanned PDFs via OCR).
  */
-async function extractTextFromPdf(arrayBuffer) {
+async function extractContentFromPdf(arrayBuffer, allocateId, onProgress = null) {
   const pdfjs = await getPdfJs();
   const loadingTask = pdfjs.getDocument({ data: new Uint8Array(arrayBuffer) });
   const pdf = await loadingTask.promise;
-  const pageTexts = [];
+  const allBlocks = [];
 
   for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+    if (onProgress) {
+      onProgress(`Scanning PDF page ${pageNum} of ${pdf.numPages}...`);
+    }
     const page = await pdf.getPage(pageNum);
-    const content = await page.getTextContent();
-    const items = (content.items || []).filter((it) => typeof it.str === 'string' && it.str.length > 0);
-
-    if (items.length === 0) continue;
-
-    // Sort top-to-bottom (descending PDF y), then left-to-right (ascending x)
-    const positioned = items.map((it) => ({
-      str: it.str,
-      x: it.transform[4],
-      y: it.transform[5],
-      h: Math.abs(it.transform[3]) || it.height || 12,
-      w: it.width || 0,
-      hasEOL: Boolean(it.hasEOL),
-    }));
-
-    positioned.sort((a, b) => {
-      const dy = b.y - a.y;
-      if (Math.abs(dy) > Math.max(a.h, b.h) * 0.45) return dy;
-      return a.x - b.x;
-    });
-
-    const lines = [];
-    let currentLine = [];
-    let currentY = positioned[0].y;
-    let currentH = positioned[0].h;
-
-    for (const item of positioned) {
-      if (Math.abs(item.y - currentY) > Math.max(currentH, item.h) * 0.5) {
-        lines.push({ y: currentY, h: currentH, items: currentLine });
-        currentLine = [item];
-        currentY = item.y;
-        currentH = item.h;
-      } else {
-        currentLine.push(item);
-      }
+    const pageBlocks = await extractPdfPageMixedContent(pdfjs, page, pageNum, onProgress);
+    if (allBlocks.length > 0 && pageBlocks.length > 0) {
+      allBlocks.push({ type: 'blank' });
     }
-    if (currentLine.length > 0) {
-      lines.push({ y: currentY, h: currentH, items: currentLine });
-    }
-
-    const pageLines = [];
-    for (let i = 0; i < lines.length; i++) {
-      const ln = lines[i];
-      ln.items.sort((a, b) => a.x - b.x);
-      let lineStr = '';
-      let prevEnd = null;
-      for (const it of ln.items) {
-        if (prevEnd !== null && it.x - prevEnd > it.h * 0.25 && !lineStr.endsWith(' ') && !it.str.startsWith(' ')) {
-          lineStr += ' ';
-        }
-        lineStr += it.str;
-        prevEnd = it.x + it.w;
-      }
-
-      const cleaned = lineStr.replace(/\s+/g, ' ').trim();
-      if (!cleaned) continue;
-
-      if (i > 0) {
-        const gap = lines[i - 1].y - ln.y;
-        if (gap > ln.h * 1.75 && pageLines.length > 0 && pageLines[pageLines.length - 1] !== '') {
-          pageLines.push('');
-        }
-      }
-      pageLines.push(cleaned);
-    }
-
-    if (pageLines.length > 0) {
-      pageTexts.push(pageLines.join('\n'));
-    }
+    allBlocks.push(...pageBlocks);
   }
 
-  return {
-    text: pageTexts.join('\n\n').trim(),
-    sourcePages: pdf.numPages,
-  };
+  return assembleScannedContent(allBlocks, allocateId);
 }
 
 function formatCsvToNotes(raw) {
@@ -254,38 +287,66 @@ function formatCsvToNotes(raw) {
 export function isSupportedDocumentFile(file) {
   if (!file) return false;
   const ext = getExtension(file.name);
-  if (ext === 'pdf' || ext === 'docx' || TEXT_EXTENSIONS.has(ext)) return true;
-  if (file.type && (file.type.startsWith('text/') || file.type === 'application/json' || file.type === 'application/pdf')) {
+  if (ext === 'pdf' || ext === 'docx' || TEXT_EXTENSIONS.has(ext) || IMAGE_EXTENSIONS.has(ext)) {
+    return true;
+  }
+  if (
+    file.type &&
+    (file.type.startsWith('text/') ||
+      file.type.startsWith('image/') ||
+      file.type === 'application/json' ||
+      file.type === 'application/pdf')
+  ) {
     return true;
   }
   return false;
 }
 
 /**
- * Extracts clean text for handwriting generation from a File object.
- * Returns { name, ext, text, wordCount, approxPages, sizeBytes }.
+ * Imports any supported document or photo file (.txt, .md, .docx, .pdf, .png, .jpg, etc.),
+ * extracting prose text AND inline diagrams for handwritten generation.
  */
-export async function importDocumentFile(file) {
+export async function importDocumentFile(file, options = {}) {
   const ext = getExtension(file.name);
-  let text = '';
+  const allocateId = options.allocateId || (() => `img_${Date.now()}_${Math.floor(Math.random() * 1000)}`);
+  const onProgress = options.onProgress || null;
 
-  if (ext === 'pdf' || file.type === 'application/pdf') {
+  let text = '';
+  let diagrams = [];
+
+  if (IMAGE_EXTENSIONS.has(ext) || (file.type && file.type.startsWith('image/'))) {
+    if (onProgress) onProgress(`Loading "${file.name}"...`);
+    const loaded = await loadImageFile(file);
+    const blocks = await scanPhotoWithOcrAndDiagrams(loaded.img, onProgress);
+    const assembled = assembleScannedContent(blocks, allocateId);
+    text = assembled.text;
+    diagrams = assembled.diagrams;
+
+    // If neither text nor isolated diagram boxes were found, keep the whole image as a sketch
+    if (!text && diagrams.length === 0) {
+      const id = allocateId();
+      const cleanName = loaded.name.replace(/[\[\]|]/g, '');
+      diagrams = [{ id, ...loaded, name: cleanName, mode: 'outline' }];
+      text = `[image-diagram:${id} | ${cleanName}]`;
+    }
+  } else if (ext === 'pdf' || file.type === 'application/pdf') {
     const buf = await file.arrayBuffer();
-    const res = await extractTextFromPdf(buf);
+    const res = await extractContentFromPdf(buf, allocateId, onProgress);
     text = res.text;
-    if (!text) {
-      throw new Error(
-        `No selectable text found in "${file.name}". If it is a scanned PDF, take a screenshot of the diagram and use + Picture.`
-      );
+    diagrams = res.diagrams;
+    if (!text && diagrams.length === 0) {
+      throw new Error(`No readable text or diagrams found in "${file.name}".`);
     }
   } else if (
     ext === 'docx' ||
     file.type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
   ) {
     const buf = await file.arrayBuffer();
-    text = await extractTextFromDocx(buf);
-    if (!text) {
-      throw new Error(`No readable text found in "${file.name}".`);
+    const res = await extractContentFromDocx(buf, allocateId);
+    text = res.text;
+    diagrams = res.diagrams;
+    if (!text && diagrams.length === 0) {
+      throw new Error(`No readable content found in "${file.name}".`);
     }
   } else {
     const buf = await file.arrayBuffer();
@@ -294,7 +355,7 @@ export async function importDocumentFile(file) {
     for (let i = 0; i < probeLen; i++) {
       if (bytes[i] === 0) {
         throw new Error(
-          `Unsupported binary file "${file.name}". Supported files: .txt, .md, .docx, .pdf, .csv, and code files.`
+          `Unsupported binary file "${file.name}". Supported files: .txt, .md, .docx, .pdf, photos, or code files.`
         );
       }
     }
@@ -305,13 +366,15 @@ export async function importDocumentFile(file) {
     }
   }
 
-  const wordCount = text.split(/\s+/).filter(Boolean).length;
-  const approxPages = Math.max(1, Math.ceil(wordCount / 185));
+  const textOnly = text.replace(/\[image-diagram:[^\]]+\]/gi, '').trim();
+  const wordCount = textOnly ? textOnly.split(/\s+/).filter(Boolean).length : 0;
+  const approxPages = Math.max(1, Math.ceil((wordCount + diagrams.length * 65) / 185));
 
   return {
     name: file.name || 'document.txt',
     ext: ext || 'txt',
     text,
+    diagrams,
     wordCount,
     approxPages,
     sizeBytes: file.size || 0,

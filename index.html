@@ -47,18 +47,18 @@
         <section class="control-group">
           <div class="slider-header">
             <h2 class="control-label">Files to Handwriting</h2>
-            <span class="files-ext-hint">.txt .md .docx .pdf</span>
+            <span class="files-ext-hint">.txt .md .docx .pdf .jpg</span>
           </div>
-          <div id="files-dropzone" class="files-dropzone" tabindex="0" role="button" aria-label="Upload document files">
+          <div id="files-dropzone" class="files-dropzone" tabindex="0" role="button" aria-label="Upload document or photo files">
             <input
               id="doc-file-input"
               type="file"
-              accept=".txt,.md,.markdown,.csv,.tsv,.log,.json,.py,.js,.ts,.java,.c,.cpp,.html,.css,.sql,.xml,.docx,.pdf,text/*,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+              accept=".txt,.md,.markdown,.csv,.tsv,.log,.json,.py,.js,.ts,.java,.c,.cpp,.html,.css,.sql,.xml,.docx,.pdf,.png,.jpg,.jpeg,.webp,.bmp,.gif,text/*,image/*,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
               multiple
               hidden
             />
-            <span class="files-drop-title">Drop files here or click to browse</span>
-            <span class="files-drop-sub">Convert Word, PDF, Markdown, or text directly</span>
+            <span class="files-drop-title">Drop files or photos to scan</span>
+            <span class="files-drop-sub">Scans text + diagrams from Word, PDF, or photos</span>
             <button id="browse-files-btn" class="secondary-btn" type="button">Choose Files</button>
           </div>
           <div id="files-status" class="files-status" hidden></div>
