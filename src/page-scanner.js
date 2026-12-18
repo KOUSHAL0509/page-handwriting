@@ -52,16 +52,77 @@ function mergeOverlappingBoxes(boxes, padX = 28, padY = 20) {
   return list;
 }
 
+/**
+ * Removes outer border artifacts, full-page ruled notebook lines, and full-height
+ * vertical margin rules so text on lined or photographed paper does not fuse into
+ * one giant false diagram component.
+ */
+function suppressPaperLinesAndBorders(srcBin, w, h) {
+  const clean = new Uint8Array(srcBin);
+  const marginPad = Math.max(8, Math.round(Math.min(w, h) * 0.015));
+
+  for (let y = 0; y < h; y++) {
+    const rowOff = y * w;
+    if (y < marginPad || y >= h - marginPad) {
+      clean.fill(0, rowOff, rowOff + w);
+      continue;
+    }
+    for (let x = 0; x < marginPad; x++) clean[rowOff + x] = 0;
+    for (let x = w - marginPad; x < w; x++) clean[rowOff + x] = 0;
+  }
+
+  // Suppress continuous horizontal ruled lines spanning > 65% of page width
+  for (let y = 1; y < h - 1; y++) {
+    let run = 0;
+    let maxRun = 0;
+    const rowOff = y * w;
+    for (let x = 0; x < w; x++) {
+      if (clean[rowOff + x] || clean[(y - 1) * w + x] || clean[(y + 1) * w + x]) {
+        run++;
+        if (run > maxRun) maxRun = run;
+      } else {
+        run = 0;
+      }
+    }
+    if (maxRun > w * 0.65) {
+      clean.fill(0, rowOff, rowOff + w);
+    }
+  }
+
+  // Suppress continuous vertical margin/spine lines spanning > 52% of page height
+  for (let x = 1; x < w - 1; x++) {
+    let run = 0;
+    let maxRun = 0;
+    for (let y = 0; y < h; y++) {
+      const idx = y * w + x;
+      if (clean[idx] || clean[idx - 1] || clean[idx + 1]) {
+        run++;
+        if (run > maxRun) maxRun = run;
+      } else {
+        run = 0;
+      }
+    }
+    if (maxRun > h * 0.52) {
+      for (let y = 0; y < h; y++) {
+        clean[y * w + x] = 0;
+      }
+    }
+  }
+
+  return clean;
+}
+
 export function findDiagramBoxes(bin, w, h, textExclusionBoxes = null) {
+  const workBin = suppressPaperLinesAndBorders(bin, w, h);
+
   if (textExclusionBoxes) {
-    const cleanBin = new Uint8Array(bin);
     for (const tb of textExclusionBoxes) {
       const x0 = Math.max(0, Math.floor(tb.x0 - 3));
       const y0 = Math.max(0, Math.floor(tb.y0 - 3));
       const x1 = Math.min(w - 1, Math.ceil(tb.x1 + 3));
       const y1 = Math.min(h - 1, Math.ceil(tb.y1 + 3));
       for (let y = y0; y <= y1; y++) {
-        cleanBin.fill(0, y * w + x0, y * w + x1 + 1);
+        workBin.fill(0, y * w + x0, y * w + x1 + 1);
       }
     }
 
@@ -72,7 +133,7 @@ export function findDiagramBoxes(bin, w, h, textExclusionBoxes = null) {
     for (let y = 0; y < h; y++) {
       const gy = (y / cell) | 0;
       for (let x = 0; x < w; x++) {
-        if (cleanBin[y * w + x]) {
+        if (workBin[y * w + x]) {
           const gx = (x / cell) | 0;
           grid[gy * gw + gx] = 1;
         }
@@ -128,7 +189,8 @@ export function findDiagramBoxes(bin, w, h, textExclusionBoxes = null) {
       const bh = by1 - by0;
 
       const isFlatRule = bh <= 14 && bw / Math.max(1, bh) > 7;
-      if (!isFlatRule && bw >= 44 && bh >= 32 && count >= 12) {
+      const isThinVertical = bw <= 16 && bh / Math.max(1, bw) > 7;
+      if (!isFlatRule && !isThinVertical && bw >= 48 && bh >= 36 && count >= 14) {
         boxes.push({ x0: bx0, y0: by0, x1: bx1, y1: by1 });
       }
     }
@@ -147,7 +209,7 @@ export function findDiagramBoxes(bin, w, h, textExclusionBoxes = null) {
   const seedBoxes = [];
 
   for (let start = 0; start < w * h; start++) {
-    if (!bin[start] || visited[start]) continue;
+    if (!workBin[start] || visited[start]) continue;
     let sp = 0;
     stack[sp++] = start;
     visited[start] = 1;
@@ -175,7 +237,7 @@ export function findDiagramBoxes(bin, w, h, textExclusionBoxes = null) {
           const nx = cx + dx;
           if (nx < 0 || nx >= w) continue;
           const ni = ny * w + nx;
-          if (bin[ni] && !visited[ni]) {
+          if (workBin[ni] && !visited[ni]) {
             visited[ni] = 1;
             stack[sp++] = ni;
           }
@@ -185,25 +247,97 @@ export function findDiagramBoxes(bin, w, h, textExclusionBoxes = null) {
 
     const bw = maxX - minX + 1;
     const bh = maxY - minY + 1;
-    const isFlatUnderline = bh <= 16 && bw / Math.max(1, bh) > 6.5;
-    const isGraphicShape = bh >= 50 || (bw >= 105 && bh >= 34);
-    const isPageBorder = bw > w * 0.88 && bh > h * 0.88;
+    const isFlatUnderline = bh <= 18 && bw / Math.max(1, bh) > 5.5;
+    const isThinVertical = bw <= 20 && bh / Math.max(1, bw) > 5.5;
+    const isGraphicShape = bh >= 58 || (bw >= 120 && bh >= 40);
+    const isPageBorder = bw > w * 0.85 && bh > h * 0.85;
 
-    if (!isFlatUnderline && !isPageBorder && isGraphicShape && count >= 75) {
+    if (!isFlatUnderline && !isThinVertical && !isPageBorder && isGraphicShape && count >= 95) {
       seedBoxes.push({ x0: minX, y0: minY, x1: maxX, y1: maxY });
     }
   }
 
-  return mergeOverlappingBoxes(seedBoxes, 44, 30).map((b) => ({
-    x0: Math.max(0, b.x0 - 18),
-    y0: Math.max(0, b.y0 - 14),
-    x1: Math.min(w - 1, b.x1 + 18),
-    y1: Math.min(h - 1, b.y1 + 14),
+  return mergeOverlappingBoxes(seedBoxes, 42, 28).map((b) => ({
+    x0: Math.max(0, b.x0 - 16),
+    y0: Math.max(0, b.y0 - 12),
+    x1: Math.min(w - 1, b.x1 + 16),
+    y1: Math.min(h - 1, b.y1 + 12),
   }));
 }
 
 function pointInsideBox(x, y, box, pad = 6) {
   return x >= box.x0 - pad && x <= box.x1 + pad && y >= box.y0 - pad && y <= box.y1 + pad;
+}
+
+/**
+ * Rejects false diagram candidates on text-only paper photos by checking how much
+ * non-text graphic ink exists outside OCR word boxes versus dense prose lines.
+ */
+function filterFalseDiagramBoxes(candidateBoxes, bin, w, h, ocrLines, ocrWords) {
+  if (!candidateBoxes.length) return [];
+  const pageArea = Math.max(1, w * h);
+  const wordBoxes = (ocrWords || [])
+    .filter((wd) => wd.bbox && (typeof wd.confidence !== 'number' || wd.confidence >= 30))
+    .map((wd) => wd.bbox);
+
+  return candidateBoxes.filter((db) => {
+    const bw = Math.max(1, db.x1 - db.x0);
+    const bh = Math.max(1, db.y1 - db.y0);
+    const boxArea = bw * bh;
+
+    const linesInside = (ocrLines || []).filter((ln) => {
+      if (!ln.bbox) return false;
+      const cx = (ln.bbox.x0 + ln.bbox.x1) * 0.5;
+      const cy = (ln.bbox.y0 + ln.bbox.y1) * 0.5;
+      return pointInsideBox(cx, cy, db, 4);
+    });
+
+    const proseLinesInside = linesInside.filter((ln) => {
+      const txt = (ln.text || '').replace(/[^a-zA-Z0-9\s]/g, ' ').trim();
+      const words = txt.split(/\s+/).filter((t) => t.length >= 2);
+      const conf = typeof ln.confidence === 'number' ? ln.confidence : 60;
+      const lineW = ln.bbox.x1 - ln.bbox.x0;
+      return words.length >= 3 && conf >= 40 && lineW >= bw * 0.32;
+    });
+
+    // Count ink pixels inside box that do NOT belong to OCR word boxes
+    const x0 = Math.max(0, Math.floor(db.x0));
+    const y0 = Math.max(0, Math.floor(db.y0));
+    const x1 = Math.min(w - 1, Math.ceil(db.x1));
+    const y1 = Math.min(h - 1, Math.ceil(db.y1));
+
+    let totalInk = 0;
+    let nonTextInk = 0;
+    const wordsInBox = wordBoxes.filter(
+      (wb) => wb.x1 >= x0 && wb.x0 <= x1 && wb.y1 >= y0 && wb.y0 <= y1
+    );
+
+    for (let y = y0; y <= y1; y += 2) {
+      const rowOff = y * w;
+      for (let x = x0; x <= x1; x += 2) {
+        if (!bin[rowOff + x]) continue;
+        totalInk++;
+        let inWord = false;
+        for (let k = 0; k < wordsInBox.length; k++) {
+          const wb = wordsInBox[k];
+          if (x >= wb.x0 - 3 && x <= wb.x1 + 3 && y >= wb.y0 - 3 && y <= wb.y1 + 3) {
+            inWord = true;
+            break;
+          }
+        }
+        if (!inWord) nonTextInk++;
+      }
+    }
+
+    const nonTextRatio = totalInk > 0 ? nonTextInk / totalInk : 0;
+
+    // Reject if it's mostly dense prose text lines with little drawn graphic ink
+    if (proseLinesInside.length >= 4 && nonTextRatio < 0.34) return false;
+    if (boxArea > pageArea * 0.62 && proseLinesInside.length >= 3 && nonTextRatio < 0.45) return false;
+    if (nonTextInk < 40 && proseLinesInside.length >= 1) return false;
+
+    return true;
+  });
 }
 
 function cropOriginalRegion(sourceCanvas, boxInWork, workScale) {
@@ -249,14 +383,16 @@ export async function analyzePhotoFull(imageOrCanvas, options = {}) {
     preset,
   });
 
+  const data = await runOcrRecognition(ocrCanvas, onProgress);
+  const rawLines = data.lines || [];
+  const rawWords = data.words || [];
+
   let diagramBoxes = [];
   if (detectDiagrams) {
     if (onProgress) onProgress('Detecting diagram regions...');
-    diagramBoxes = findDiagramBoxes(bin, w, h, null);
+    const candidates = findDiagramBoxes(bin, w, h, null);
+    diagramBoxes = filterFalseDiagramBoxes(candidates, bin, w, h, rawLines, rawWords);
   }
-
-  const data = await runOcrRecognition(ocrCanvas, onProgress);
-  const rawLines = data.lines || [];
 
   const heights = rawLines
     .map((l) => (l.bbox ? l.bbox.y1 - l.bbox.y0 : 0))
@@ -299,7 +435,10 @@ export async function analyzePhotoFull(imageOrCanvas, options = {}) {
     proseLines.push({
       y: bbox.y0,
       yEnd: bbox.y1,
+      x0: bbox.x0,
+      x1: bbox.x1,
       h: lh,
+      kind: cleaned.kind,
       text: cleaned.text,
     });
   }
@@ -308,13 +447,53 @@ export async function analyzePhotoFull(imageOrCanvas, options = {}) {
   const sortedDiagrams = [...diagramBoxes].sort((a, b) => a.y0 - b.y0);
   const blocks = [];
 
+  // Reflow consecutive wrapped lines inside the same paragraph cleanly
+  const maxProseX1 = proseLines.reduce((m, l) => Math.max(m, l.x1), 0);
+  const minProseX0 = proseLines.reduce((m, l) => Math.min(m, l.x0), w);
+  const fullLineW = Math.max(100, maxProseX1 - minProseX0);
+
+  let paraBuf = '';
+  let paraY = 0;
+
+  const flushPara = () => {
+    if (paraBuf) {
+      blocks.push({ y: paraY, type: 'text', text: paraBuf });
+      paraBuf = '';
+    }
+  };
+
   for (let i = 0; i < proseLines.length; i++) {
     const ln = proseLines[i];
-    if (i > 0 && ln.y - proseLines[i - 1].yEnd > ln.h * 1.35) {
-      blocks.push({ y: proseLines[i - 1].yEnd + 2, type: 'blank' });
+    const isStructuredLine =
+      ln.kind === 'heading' ||
+      ln.kind === 'bullet' ||
+      /^(Q\.?\s*\d+[.:)]?|\d+[.)]|Definition\s*:-|Note\s*:-|Ans(?:wer)?\s*:)/i.test(ln.text);
+
+    if (i > 0) {
+      const prev = proseLines[i - 1];
+      const gap = ln.y - prev.yEnd;
+      const prevWasShort = prev.x1 - prev.x0 < fullLineW * 0.68 && /[.!?]$/.test(prev.text);
+      const prevWasStructured = prev.kind === 'heading';
+      const hasDiagramBetween = sortedDiagrams.some((db) => db.y0 > prev.yEnd && db.y0 < ln.y);
+
+      if (gap > Math.max(ln.h, medianH) * 1.3 || hasDiagramBetween) {
+        flushPara();
+        if (!hasDiagramBetween) {
+          blocks.push({ y: prev.yEnd + 2, type: 'blank' });
+        }
+      } else if (isStructuredLine || prevWasStructured || prevWasShort) {
+        flushPara();
+      }
     }
-    blocks.push({ y: ln.y, type: 'text', text: ln.text });
+
+    if (!paraBuf) {
+      paraBuf = ln.text;
+      paraY = ln.y;
+    } else {
+      paraBuf = `${paraBuf} ${ln.text}`;
+    }
   }
+  flushPara();
 
   for (let dIdx = 0; dIdx < sortedDiagrams.length; dIdx++) {
     const db = sortedDiagrams[dIdx];

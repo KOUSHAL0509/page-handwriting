@@ -126,6 +126,7 @@ const dom = {
   chatForm: document.getElementById('chat-form'),
   textInput: document.getElementById('text-input'),
   textStats: document.getElementById('text-stats'),
+  scanBanner: document.getElementById('scan-banner'),
   attachmentStrip: document.getElementById('attachment-strip'),
   pictureFileInput: document.getElementById('picture-file-input'),
   addFileBtn: document.getElementById('add-file-btn'),
@@ -459,30 +460,117 @@ function renderAttachmentStrip() {
   }
 }
 
+function showScanBanner(message, fallbackAction = null) {
+  dom.scanBanner.innerHTML = '';
+  if (!message) {
+    dom.scanBanner.hidden = true;
+    return;
+  }
+  dom.scanBanner.hidden = false;
+
+  const msgSpan = document.createElement('span');
+  msgSpan.textContent = message;
+  dom.scanBanner.appendChild(msgSpan);
+
+  const actions = document.createElement('div');
+  actions.className = 'scan-banner-actions';
+
+  if (fallbackAction) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'inline-link-btn';
+    btn.textContent = fallbackAction.label;
+    btn.addEventListener('click', fallbackAction.onClick);
+    actions.appendChild(btn);
+  }
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'attachment-remove-btn';
+  closeBtn.setAttribute('aria-label', 'Dismiss notice');
+  closeBtn.textContent = '×';
+  closeBtn.addEventListener('click', () => showScanBanner(''));
+  actions.appendChild(closeBtn);
+
+  dom.scanBanner.appendChild(actions);
+}
+
 async function attachPictureFiles(files) {
   const imageFiles = Array.from(files || []).filter((f) => f && f.type && f.type.startsWith('image/'));
   if (!imageFiles.length) return;
 
+  dom.diagramPanel.hidden = true;
+
   for (const file of imageFiles) {
     try {
       const loaded = await loadImageFile(file);
-      const id = `img_${++imageCounter}`;
       const cleanName = loaded.name.replace(/[\[\]|]/g, '');
-      imageRegistry.set(id, {
-        id,
-        name: cleanName,
-        img: loaded.img,
-        width: loaded.width,
-        height: loaded.height,
-        previewUrl: loaded.previewUrl,
-        mode: 'outline',
+      showScanBanner(`Scanning "${cleanName}" for text and diagrams...`);
+
+      const analysis = await analyzePhotoFull(loaded.img, {
+        preset: 'auto',
+        detectDiagrams: true,
+        onProgress: (msg) => {
+          showScanBanner(`Scanning "${cleanName}": ${msg}`);
+        },
       });
-      insertBlockAtCursor(dom.textInput, `[image-diagram:${id} | ${cleanName}]`);
+
+      const hasProseText = analysis.stats.wordCount >= 4 && analysis.stats.lineCount >= 1;
+
+      if (hasProseText) {
+        const assembled = assembleScannedContent(analysis.blocks, () => `img_${++imageCounter}`);
+        for (const d of assembled.diagrams) {
+          imageRegistry.set(d.id, { ...d });
+        }
+        insertBlockAtCursor(dom.textInput, assembled.text);
+
+        const diagNote =
+          assembled.diagrams.length > 0
+            ? ` + ${assembled.diagrams.length} diagram${assembled.diagrams.length === 1 ? '' : 's'}`
+            : ' (text only)';
+
+        showScanBanner(
+          `Extracted ${analysis.stats.wordCount} words${diagNote} from "${cleanName}".`,
+          {
+            label: 'Use full photo as sketch instead',
+            onClick: () => {
+              const id = `img_${++imageCounter}`;
+              imageRegistry.set(id, {
+                id,
+                name: cleanName,
+                img: loaded.img,
+                width: loaded.width,
+                height: loaded.height,
+                previewUrl: loaded.previewUrl,
+                mode: 'outline',
+              });
+              dom.textInput.value = dom.textInput.value.replace(assembled.text, `[image-diagram:${id} | ${cleanName}]`);
+              autoResizeTextarea();
+              updateInputStats();
+              renderAttachmentStrip();
+              showScanBanner('');
+            },
+          }
+        );
+      } else {
+        // Pure diagram image (no surrounding prose text): keep as hand-drawn sketch
+        const id = `img_${++imageCounter}`;
+        imageRegistry.set(id, {
+          id,
+          name: cleanName,
+          img: loaded.img,
+          width: loaded.width,
+          height: loaded.height,
+          previewUrl: loaded.previewUrl,
+          mode: 'outline',
+        });
+        insertBlockAtCursor(dom.textInput, `[image-diagram:${id} | ${cleanName}]`);
+        showScanBanner(`Added "${cleanName}" as a hand-drawn diagram.`);
+      }
     } catch {
-      // Ignore unreadable image files gracefully
+      showScanBanner(`Could not scan "${file.name}".`);
     }
   }
-  dom.diagramPanel.hidden = true;
   dom.textInput.focus();
 }
 
@@ -1003,6 +1091,7 @@ async function handleGenerate(rawText) {
   dom.textInput.value = '';
   autoResizeTextarea();
   renderAttachmentStrip();
+  showScanBanner('');
 
   try {
     await renderIntoTurn(rawText, turnHandle);
@@ -1187,6 +1276,7 @@ function init() {
     autoResizeTextarea();
     updateInputStats();
     renderAttachmentStrip();
+    showScanBanner('');
     dom.textInput.focus();
   });
 
